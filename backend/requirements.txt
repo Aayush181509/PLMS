@@ -11,3 +11,4 @@ requests>=2.32
 redis>=5.0
 cryptography>=42.0
 pyotp>=2.9
+openpyxl>=3.1

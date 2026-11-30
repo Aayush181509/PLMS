@@ -145,6 +145,42 @@ the invite link appears in the backend log:
 docker compose logs backend | grep set-password
 ```
 
+### A7b. Load the Kings College Project Mentorship data (optional)
+
+Put the cohort workbook in the repository's `seed/` folder (git-ignored; never
+commit it). The dev stack mounts that folder at `/seed` in the backend container.
+
+```bash
+docker compose exec backend python manage.py seed_mentorship \
+  "/seed/Cohort 6 Coaching Session (Cohort 5).xlsx" --password 'ChangeMe#123'
+```
+
+Add `--dry-run` to preview, and `--first-session YYYY-MM-DD` to set the date of the
+first coaching session (default: 4 weeks ago, then weekly).
+
+This creates the **Kings College** organization and the **Project Mentorship** classroom
+(Tech department, BSIT & BSCS). It also creates the mentors, one project per team with its
+members, and each coaching session as a completed meeting with notes and feedback.
+Re-running it updates the records instead of duplicating them.
+
+Logins (all use the `--password` value):
+
+| Account | Email |
+|---|---|
+| Organization | `kings@kings.edu.np` |
+| Faculty (classroom owner) | `faculty.tech@kings.edu.np` |
+| Students and mentors | `firstname.lastname@kings.edu.np` (e.g. `anubhav.acharya@kings.edu.np`) |
+
+Emails are generated and phone numbers are not imported.
+
+On the server, copy the workbook into the backend container first:
+
+```bash
+docker cp "seed/Cohort 6 Coaching Session (Cohort 5).xlsx" plms-backend-prod:/tmp/cohort.xlsx
+docker exec plms-backend-prod python manage.py seed_mentorship /tmp/cohort.xlsx --password '<strong-password>'
+docker exec plms-backend-prod rm /tmp/cohort.xlsx
+```
+
 ### A8. Stop / restart / reset
 
 ```bash

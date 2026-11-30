@@ -9,3 +9,6 @@ serviceAccountKey.json
 frontend/node_modules
 frontend/dist
 graphify-out/
+
+# Real cohort data used by seed_mentorship — never commit
+seed/

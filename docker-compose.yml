@@ -27,6 +27,8 @@ services:
       - "8000:8000"
     volumes:
       - ./backend:/app
+      # Git-ignored cohort data for `manage.py seed_mentorship`
+      - ./seed:/seed:ro
     env_file:
       - ./backend/.env
     environment:
