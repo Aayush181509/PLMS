@@ -26,8 +26,8 @@ There is **one** `docker-compose.yml` and **one** settings file, `.env`, at the 
 | Containers | `plms-db`, `plms-redis`, `plms-backend`, `plms-frontend` | same names |
 | Data volumes | `plms_pgdata` (database), `plms_media` (uploads) | same |
 
-Ports are published on `127.0.0.1` only (backend `8000`, frontend `5173` in dev /
-`3000` in prod), so nothing is reachable from outside the machine except through nginx.
+Ports are published on `127.0.0.1` only — dev: backend `8000`, frontend `5173`;
+server: backend `8005`, frontend `3005` — so nothing is reachable from outside the machine except through nginx.
 
 The browser always talks to one address: `/api/...` requests go to the backend
 (through the Vite dev server in dev, through your nginx in prod), everything else
@@ -37,8 +37,8 @@ to the frontend. That keeps login cookies simple — no CORS, no special host na
 dev:   browser ─► localhost:5173 (Vite) ─┬─ /api ─► backend:8000 ─► db, redis
                                          └─ app
 
-prod:  browser ─► 103.235.196.92 nginx (80) ─┬─ /api ─► 127.0.0.1:8000 (backend) ─► db, redis
-                                         └─ /    ─► 127.0.0.1:3000 (frontend)
+prod:  browser ─► 103.235.196.92 nginx (80) ─┬─ /api ─► 127.0.0.1:8005 (backend) ─► db, redis
+                                             └─ /    ─► 127.0.0.1:3005 (frontend)
 ```
 
 ---
@@ -194,18 +194,18 @@ Only if you cannot use Docker.
 ## Part C — Deploy to the server (http://103.235.196.92)
 
 The server's own nginx keeps port 80. PLMS runs in Docker and listens only on
-`127.0.0.1:8000` (API) and `127.0.0.1:3000` (web app); nginx forwards to them.
+`127.0.0.1:8005` (API) and `127.0.0.1:3005` (web app); nginx forwards to them.
 
 ```
-browser ─► http://103.235.196.92 (server nginx :80) ─┬─ /api/ ─► 127.0.0.1:8000  plms-backend ─► plms-db, plms-redis
-                                                      └─ /     ─► 127.0.0.1:3000  plms-frontend
+browser ─► http://103.235.196.92 (server nginx :80) ─┬─ /api/ ─► 127.0.0.1:8005  plms-backend ─► plms-db, plms-redis
+                                                      └─ /     ─► 127.0.0.1:3005  plms-frontend
 ```
 
 ### C1. Requirements
 
 - Ubuntu/Debian server at `103.235.196.92` with nginx installed, `sudo` access
-- Ports 8000 and 3000 free on the server — check with
-  `sudo ss -ltnp | grep -E ':(8000|3000)\b'` (if taken, change `BACKEND_PORT` /
+- Ports 8005 and 3005 free on the server — check with
+  `sudo ss -ltnp | grep -E ':(8005|3005)\b'` (if taken, change `BACKEND_PORT` /
   `FRONTEND_PORT` in `.env` and the two `proxy_pass` lines in the nginx file)
 
 ### C2. Install Docker (skip if present)
@@ -248,8 +248,8 @@ It already contains:
 ```env
 COMPOSE_PROFILES=prod
 DJANGO_DEBUG=False
-BACKEND_PORT=8000
-FRONTEND_PORT=3000
+BACKEND_PORT=8005
+FRONTEND_PORT=3005
 FRONTEND_URL=http://103.235.196.92
 ALLOWED_HOSTS=103.235.196.92,localhost,127.0.0.1,backend
 CSRF_TRUSTED_ORIGINS=http://103.235.196.92
@@ -302,8 +302,8 @@ Remove the old volumes only once the new site is confirmed working:
 cd ~/PLMS
 docker compose up -d --build
 docker compose ps                         # plms-db, plms-redis, plms-backend, plms-frontend all Up
-curl http://127.0.0.1:8000/api/health     # {"status": "ok"}
-curl -I http://127.0.0.1:3000             # HTTP/1.1 200 OK
+curl http://127.0.0.1:8005/api/health     # {"status": "ok"}
+curl -I http://127.0.0.1:3005             # HTTP/1.1 200 OK
 ```
 
 ### C7. Point nginx at it
@@ -320,7 +320,7 @@ If your nginx uses `/etc/nginx/conf.d/` instead, copy the file there as `plms.co
 If another `server` block already uses `server_name 103.235.196.92` or
 `default_server` on port 80, merge the two `location` blocks into it instead.
 
-Firewall (if `ufw` is enabled): `sudo ufw allow 'Nginx HTTP'`. Ports 8000/3000
+Firewall (if `ufw` is enabled): `sudo ufw allow 'Nginx HTTP'`. Ports 8005/3005
 need **no** firewall rule — they only listen on 127.0.0.1.
 
 ### C8. First login
@@ -424,6 +424,6 @@ docker run --rm -v plms_media:/data -v ~/backups:/backup alpine \
 | nginx 502 Bad Gateway | Containers not running (`docker compose ps`) or `BACKEND_PORT` / `FRONTEND_PORT` differ from the nginx config. |
 | Everyone hits "Rate limit exceeded" | Set `TRUSTED_PROXIES` to the address in `docker compose logs backend` access lines (normally `172.30.250.1`). |
 | `Pool overlaps with other one on this host` | Change `DOCKER_SUBNET` in `.env` (and `TRUSTED_PROXIES` to its `.1` address). |
-| `Bind for 127.0.0.1:8000 failed: port is already allocated` | Another service uses the port; set `BACKEND_PORT` / `FRONTEND_PORT` and update nginx. |
+| `Bind for 127.0.0.1:8005 failed: port is already allocated` | Another service uses the port; set `BACKEND_PORT` / `FRONTEND_PORT` and update nginx. |
 | Invite email not received | No `RESEND_API_KEY` → link is in the backend log. With a key, the sender domain must be verified in Resend. |
 | Switched dev ↔ prod and get "container name already in use" | `docker compose --profile dev --profile prod down`, then `docker compose up -d`. |
