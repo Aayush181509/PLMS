@@ -158,9 +158,9 @@ export function SetPassword() {
             <PasswordInput
               value={password}
               onChange={(e) => setPasswordValue(e.target.value)}
-              placeholder="Min 8 chars, uppercase, lowercase, number"
+              placeholder="Min 12 chars, uppercase, lowercase, number"
               required
-              minLength={8}
+              minLength={12}
             />
           </div>
           <div>
@@ -170,13 +170,13 @@ export function SetPassword() {
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Re-enter your password"
               required
-              minLength={8}
+              minLength={12}
             />
           </div>
 
           <div className="bg-slate-50 dark:bg-slate-800/50 rounded-lg p-3 text-xs text-slate-500 dark:text-slate-400 flex items-start gap-2">
             <Shield className="w-4 h-4 mt-0.5 flex-shrink-0" />
-            <span>Password must be at least 8 characters and include an uppercase letter, a lowercase letter, and a number.</span>
+            <span>Password must be at least 12 characters and include an uppercase letter, a lowercase letter, and a number.</span>
           </div>
 
           <button

@@ -6,9 +6,10 @@ import {
   ArrowLeft, Plus, Trash2, Pencil, Calendar, Award, 
   AlertTriangle, MessageSquare, Star, CheckCircle2, 
   BookOpen, ChevronDown, Check, GitBranch, Copy,
-  FileText, Folder, ChevronRight, Download, ExternalLink
+  FileText, Folder, ChevronRight
 } from 'lucide-react';
-import type { Project, Milestone, Task, Comment, MentorFeedback, ProjectRole, ProjectStatus, TaskStatus, RepoAccessLevel, RepoTreeItem, RepoBranch } from '../../lib/api';
+import type { Project, Milestone, Task, Comment, MentorFeedback, ProjectRole, ProjectStatus, TaskStatus, RepoAccessLevel } from '../../types';
+import type { RepoTreeItem, RepoBranch } from '../../lib/api';
 import { MilestoneModal } from './MilestoneModal';
 import { TaskModal } from './TaskModal';
 import { MilestoneTaskView } from './MilestoneTaskView';
@@ -1106,7 +1107,7 @@ export function ProjectWorkspace({ project, orgId, isOrg, isAdmin, onBack }: Pro
   );
 }
 
-function CodeTab({ project, orgId, queryClient }: { project: Project; orgId: string; queryClient: any }) {
+function CodeTab({ project }: { project: Project; orgId: string; queryClient: any }) {
   const [currentPath, setCurrentPath] = useState<string>('');
   const [selectedFile, setSelectedFile] = useState<RepoTreeItem | null>(null);
   const [fileContent, setFileContent] = useState<string>('');

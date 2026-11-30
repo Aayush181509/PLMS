@@ -4,8 +4,14 @@ set -e
 echo "==> Running Django migrations..."
 python manage.py migrate --noinput
 
-echo "==> Seeding test accounts (idempotent)..."
-python manage.py seed_accounts
+# seed_accounts requires --password. In production there is no safe default,
+# so seeding only runs when SEED_ACCOUNTS_PASSWORD is set in .env.prod.
+if [ -n "${SEED_ACCOUNTS_PASSWORD:-}" ]; then
+    echo "==> Seeding accounts (idempotent)..."
+    python manage.py seed_accounts --password "${SEED_ACCOUNTS_PASSWORD}"
+else
+    echo "==> SEED_ACCOUNTS_PASSWORD not set — skipping account seeding."
+fi
 
 echo "==> Starting gunicorn..."
 # Single worker: the rate limiter uses Django's default per-process

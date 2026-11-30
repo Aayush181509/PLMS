@@ -46,8 +46,8 @@ export function AcceptInvite() {
     e.preventDefault();
     setFormError('');
 
-    if (password.length < 8) {
-      setFormError('Password must be at least 8 characters.');
+    if (password.length < 12) {
+      setFormError('Password must be at least 12 characters.');
       return;
     }
     if (password !== confirmPassword) {
@@ -130,9 +130,9 @@ export function AcceptInvite() {
             <PasswordInput
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="At least 8 characters"
+              placeholder="At least 12 characters"
               required
-              minLength={8}
+              minLength={12}
             />
           </div>
           <div>
@@ -142,7 +142,7 @@ export function AcceptInvite() {
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Re-enter your password"
               required
-              minLength={8}
+              minLength={12}
             />
           </div>
           <button

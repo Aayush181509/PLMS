@@ -90,7 +90,7 @@ def confirm_totp_device(identity: Identity, token: str) -> bool:
         device, created = TOTPDevice.objects.get_or_create(identity=identity)
         device.confirmed = True
         device.last_used_at = None
-        device.save(update_fields=["confirmed", "last_used_at", "updated_at"])
+        device.save(update_fields=["confirmed", "last_used_at"])
 
         return True
     return False

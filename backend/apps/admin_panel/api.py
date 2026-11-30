@@ -151,7 +151,7 @@ def get_user_permissions(request, user_id: str):
     revoked = sorted(user_override.revoked) if user_override else []
 
     # Effective = role perms ∪ granted − revoked
-    effective = sorted(set(role_perms) | set(granted) - set(revoked))
+    effective = sorted((set(role_perms) | set(granted)) - set(revoked))
 
     return {
         "userId": str(identity.id),
@@ -189,7 +189,7 @@ def update_user_permissions(request, user_id: str, payload: UserPermissionUpdate
     role_override = RolePermissionOverride.objects.filter(role=identity.role).first()
     role_perms = sorted(role_override.permissions if role_override else DEFAULT_ROLE_PERMISSIONS.get(identity.role, []))
 
-    effective = sorted(set(role_perms) | set(user_override.granted) - set(user_override.revoked))
+    effective = sorted((set(role_perms) | set(user_override.granted)) - set(user_override.revoked))
 
     return {
         "userId": str(identity.id),

@@ -366,7 +366,7 @@ export function Settings() {
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="Enter new password"
               required
-              minLength={8}
+              minLength={12}
             />
           </div>
 
@@ -377,13 +377,13 @@ export function Settings() {
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Re-enter new password"
               required
-              minLength={8}
+              minLength={12}
             />
           </div>
 
           <div className="bg-slate-50 dark:bg-slate-800/50 rounded-lg p-3 text-xs text-slate-500 dark:text-slate-400 flex items-start gap-2 border border-slate-200 dark:border-slate-700">
             <Shield className="w-4 h-4 mt-0.5 flex-shrink-0 text-primary" />
-            <span>Password must be at least 8 characters and include an uppercase letter, a lowercase letter, and a number.</span>
+            <span>Password must be at least 12 characters and include an uppercase letter, a lowercase letter, and a number.</span>
           </div>
 
           <div className="pt-2">

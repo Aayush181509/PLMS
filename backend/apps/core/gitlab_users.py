@@ -19,7 +19,7 @@ from django.utils import timezone
 
 from apps.auth.models import Identity
 from apps.core.models import GitLabOutbox, GitLabOutboxEvent
-from apps.core.gitlab_client import get_client, GitLabError, GitLabUser
+from apps.core.gitlab_client import get_client, is_configured, GitLabError, GitLabUser
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +217,8 @@ def ensure_gitlab_user(identity: Identity) -> Optional[GitLabUser]:
     """
     if not identity.email:
         logger.warning("Cannot ensure GitLab user for identity %s: no email", identity.id)
+        return None
+    if not is_configured():
         return None
 
     client = get_client()
@@ -447,7 +449,7 @@ def sync_gitlab_user_on_identity_change(identity: Identity, changed_fields: set 
 
     Failures are logged but never raised (won't break PLMS action).
     """
-    if not identity.gitlab_user_id:
+    if not identity.gitlab_user_id or not is_configured():
         return
 
     # Enqueue update events for changed fields
@@ -473,7 +475,7 @@ def block_gitlab_user_on_deletion(identity: Identity) -> None:
 
     Called before identity deletion. Failures are logged but never raised.
     """
-    if not identity.gitlab_user_id:
+    if not identity.gitlab_user_id or not is_configured():
         return
 
     # Try immediate sync first (best effort)

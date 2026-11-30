@@ -11,6 +11,7 @@ Every endpoint uses BearerAuth (JWT) and enforces queryset-level RBAC:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import math
 import os
@@ -161,6 +162,43 @@ def _require_project_manager(request, project: models.Project) -> Identity:
         if project.owner_id == identity.id:
             return identity
     raise HttpError(403, "Only the classroom faculty, project owner, or admin can manage repository settings.")
+
+
+def _get_or_404(model, obj_id, label: str):
+    """Fetch by primary key; malformed ids are treated as not-found, not 500s."""
+    try:
+        obj = model.objects.filter(id=obj_id).first()
+    except (ValidationError, ValueError):
+        obj = None
+    if obj is None:
+        raise HttpError(404, f"{label} not found.")
+    return obj
+
+
+def _ensure_project_access(identity: Identity, project: models.Project) -> None:
+    """Raise 403 unless the project is inside the caller's RBAC scope."""
+    if not _filter_projects(models.Project.objects.filter(id=project.id), identity).exists():
+        raise HttpError(403, "Access denied.")
+
+
+def _get_accessible_project(identity: Identity, project_id) -> models.Project:
+    project = _get_or_404(models.Project, project_id, "Project")
+    _ensure_project_access(identity, project)
+    return project
+
+
+def _ensure_classroom_access(identity: Identity, classroom: models.Classroom) -> None:
+    if not _filter_classrooms(models.Classroom.objects.filter(id=classroom.id), identity).exists():
+        raise HttpError(403, "Access denied.")
+
+
+def _ensure_same_org(identity: Identity, org: Optional[models.Organization]) -> None:
+    """Non-admins may only act on their own organization's records."""
+    if identity.role == "admin":
+        return
+    own = _resolve_org(identity)
+    if own is None or org is None or own.id != org.id:
+        raise HttpError(403, "Access denied.")
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -973,11 +1011,10 @@ def create_classroom(request, payload: ClassroomIn):
 @router.put("/classrooms/{classroom_id}", auth=BearerAuth())
 def update_classroom(request, classroom_id: str, payload: ClassroomIn):
     identity = _require_identity(request)
-    c = models.Classroom.objects.filter(id=classroom_id).first()
-    if c is None:
-        raise HttpError(404, "Classroom not found.")
+    c = _get_or_404(models.Classroom, classroom_id, "Classroom")
     if identity.role not in ("admin", "organization"):
         raise HttpError(403, "Access denied.")
+    _ensure_same_org(identity, c.org)
     if payload.faculty_id:
         if not payload.faculty_id.strip():
             raise HttpError(422, "faculty_id must not be empty if provided.")
@@ -1001,14 +1038,15 @@ def update_classroom(request, classroom_id: str, payload: ClassroomIn):
 @router.post("/classrooms/{classroom_id}/enroll", auth=BearerAuth())
 def enroll_student(request, classroom_id: str, payload: ClassroomStudentIn):
     identity = _require_identity(request)
-    c = models.Classroom.objects.filter(id=classroom_id).first()
-    if c is None:
-        raise HttpError(404, "Classroom not found.")
+    c = _get_or_404(models.Classroom, classroom_id, "Classroom")
     if identity.role not in ("admin", "organization", "faculty"):
         raise HttpError(403, "Access denied.")
-    student = Identity.objects.filter(id=payload.student_id).first()
-    if student is None:
-        raise HttpError(404, "Student not found.")
+    _ensure_classroom_access(identity, c)
+    student = _get_or_404(Identity, payload.student_id, "Student")
+    if student.role != "student":
+        raise HttpError(422, "Account is not a student.")
+    if student.org_id != c.org.slug:
+        raise HttpError(422, "Student belongs to a different organization.")
     models.ClassroomStudent.objects.get_or_create(classroom=c, student=student)
     return _serialize_classroom(c)
 
@@ -1017,11 +1055,10 @@ def enroll_student(request, classroom_id: str, payload: ClassroomStudentIn):
 def available_students(request, classroom_id: str):
     """Students eligible for enrollment: same org, role=student, not already enrolled."""
     identity = _require_identity(request)
-    c = models.Classroom.objects.filter(id=classroom_id).first()
-    if c is None:
-        raise HttpError(404, "Classroom not found.")
+    c = _get_or_404(models.Classroom, classroom_id, "Classroom")
     if identity.role not in ("admin", "organization", "faculty"):
         raise HttpError(403, "Access denied.")
+    _ensure_classroom_access(identity, c)
     org = models.Organization.objects.filter(id=c.org_id).first()
     if org is None:
         return []
@@ -1051,11 +1088,10 @@ def enroll_students_batch(request, classroom_id: str, payload: ClassroomEnrollBa
     so an unknown/duplicate entry fails that row without rolling back the rest.
     """
     identity = _require_identity(request)
-    c = models.Classroom.objects.filter(id=classroom_id).first()
-    if c is None:
-        raise HttpError(404, "Classroom not found.")
+    c = _get_or_404(models.Classroom, classroom_id, "Classroom")
     if identity.role not in ("admin", "organization", "faculty"):
         raise HttpError(403, "Access denied.")
+    _ensure_classroom_access(identity, c)
     results = []
     for item in payload.students:
         try:
@@ -1069,6 +1105,8 @@ def enroll_students_batch(request, classroom_id: str, payload: ClassroomEnrollBa
                 raise HttpError(404, "No student account found for this email.")
             if student.role != "student":
                 raise HttpError(422, "Account is not a student.")
+            if student.org_id != c.org.slug:
+                raise HttpError(422, "Student belongs to a different organization.")
             _, created = models.ClassroomStudent.objects.get_or_create(classroom=c, student=student)
             results.append({
                 "email": student.email,
@@ -1093,11 +1131,10 @@ def enroll_students_batch(request, classroom_id: str, payload: ClassroomEnrollBa
 @router.delete("/classrooms/{classroom_id}/students/{student_id}", auth=BearerAuth())
 def unenroll_student(request, classroom_id: str, student_id: str):
     identity = _require_identity(request)
-    c = models.Classroom.objects.filter(id=classroom_id).first()
-    if c is None:
-        raise HttpError(404, "Classroom not found.")
+    c = _get_or_404(models.Classroom, classroom_id, "Classroom")
     if identity.role not in ("admin", "organization", "faculty"):
         raise HttpError(403, "Access denied.")
+    _ensure_classroom_access(identity, c)
     models.ClassroomStudent.objects.filter(classroom=c, student_id=student_id).delete()
     return {"ok": True}
 
@@ -1107,9 +1144,8 @@ def delete_classroom(request, classroom_id: str):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization"):
         raise HttpError(403, "Access denied.")
-    c = models.Classroom.objects.filter(id=classroom_id).first()
-    if c is None:
-        raise HttpError(404, "Classroom not found.")
+    c = _get_or_404(models.Classroom, classroom_id, "Classroom")
+    _ensure_same_org(identity, c.org)
     c.delete()
     return {"ok": True}
 
@@ -1153,6 +1189,7 @@ def list_projects_by_classroom(request, classroom_id: str):
     qs = models.Project.objects.select_related("org", "classroom", "owner").filter(
         classroom_id=classroom_id
     )
+    qs = _filter_projects(qs, identity)
     return [_serialize_project(p) for p in qs]
 
 
@@ -1162,9 +1199,8 @@ def create_project(request, payload: ProjectIn):
     # Restrict project creation to faculty and admin only
     if identity.role not in ("admin", "faculty"):
         raise HttpError(403, "Only faculty members can create projects.")
-    org = models.Organization.objects.filter(id=payload.org_id).first()
-    if org is None:
-        raise HttpError(404, "Organization not found.")
+    org = _get_or_404(models.Organization, payload.org_id, "Organization")
+    _ensure_same_org(identity, org)
     owner = None
     if payload.owner_id:
         if not payload.owner_id.strip():
@@ -1180,7 +1216,9 @@ def create_project(request, payload: ProjectIn):
         owner = identity
     classroom = None
     if payload.classroom_id:
-        classroom = models.Classroom.objects.filter(id=payload.classroom_id).first()
+        classroom = _get_or_404(models.Classroom, payload.classroom_id, "Classroom")
+        if classroom.org_id != org.id:
+            raise HttpError(422, "Classroom belongs to a different organization.")
 
     with transaction.atomic():
         p = models.Project.objects.create(
@@ -1218,12 +1256,9 @@ def create_project(request, payload: ProjectIn):
 @router.patch("/projects/{project_id}", auth=BearerAuth())
 def patch_project(request, project_id: str, payload: dict = Body(...)):
     identity = _require_identity(request)
-    p = models.Project.objects.filter(id=project_id).first()
-    if p is None:
-        raise HttpError(404, "Project not found.")
-    qs = _filter_projects(models.Project.objects.all(), identity)
-    if not qs.filter(id=p.id).exists():
-        raise HttpError(403, "Access denied.")
+    if identity.role not in ("admin", "organization", "faculty", "mentor"):
+        raise HttpError(403, "Insufficient permissions.")
+    p = _get_accessible_project(identity, project_id)
     # repo_url is managed by GitLab integration, not editable via API
     editable_fields = ("title", "description", "status", "progress", "attachments")
     for field in editable_fields:
@@ -1234,7 +1269,12 @@ def patch_project(request, project_id: str, payload: dict = Body(...)):
     if "start_date" in payload:
         p.start_date = payload["start_date"]
     if "classroom_id" in payload:
-        p.classroom_id = payload["classroom_id"] or None
+        new_classroom_id = payload["classroom_id"] or None
+        if new_classroom_id:
+            classroom = _get_or_404(models.Classroom, new_classroom_id, "Classroom")
+            if classroom.org_id != p.org_id:
+                raise HttpError(422, "Classroom belongs to a different organization.")
+        p.classroom_id = new_classroom_id
     start_val = p.start_date if isinstance(p.start_date, str) else str(p.start_date)
     end_val = p.end_date if isinstance(p.end_date, str) else str(p.end_date)
     if start_val and end_val and end_val < start_val:
@@ -1248,9 +1288,7 @@ def delete_project(request, project_id: str):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization"):
         raise HttpError(403, "Access denied.")
-    p = models.Project.objects.filter(id=project_id).first()
-    if p is None:
-        raise HttpError(404, "Project not found.")
+    p = _get_accessible_project(identity, project_id)
     # Archive GitLab repo instead of deleting
     if p.gitlab_project_id:
         try:
@@ -1788,10 +1826,8 @@ def _get_evaluation_project(
 ) -> tuple[Identity, models.Project]:
     """Resolve the project for an evaluation request.
 
-    ``scoped=True`` additionally applies the project RBAC scope used elsewhere for
-    project reads, so a write can only ever touch a project the faculty member can
-    actually see.  ``scoped=False`` is used by the read endpoint, which is open to
-    any authenticated user regardless of project visibility.
+    ``scoped=True`` applies the project RBAC scope used elsewhere for project
+    reads, so callers can only read or write evaluations of projects they can see.
     """
     identity = _require_identity(request)
     p = models.Project.objects.filter(id=project_id).first()
@@ -1808,12 +1844,12 @@ def _get_evaluation_project(
     auth=BearerAuth(),
 )
 def get_project_evaluation(request, project_id: str):
-    """Read-only for every logged-in user.
+    """Read-only for every logged-in user who can see the project.
 
     Returns ``null`` (HTTP 200) when no evaluation has been created yet, so the
     client can distinguish "not evaluated" from "fetch failed".
     """
-    _, p = _get_evaluation_project(request, project_id, scoped=False)
+    _, p = _get_evaluation_project(request, project_id, scoped=True)
     evaluation = models.ProjectEvaluation.objects.filter(project=p).first()
     if evaluation is None:
         return None
@@ -1933,7 +1969,10 @@ def create_organization(request, payload: OrganizationCreateIn):
     if Identity.objects.filter(email__iexact=payload.email).exists():
         raise HttpError(409, "An account with this email already exists.")
 
+    # The raw token goes only into the emailed link; the DB stores its sha256,
+    # matching how /auth/set-password and /auth/invite/verify look it up.
     token = secrets.token_urlsafe(32)
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
     expires_at = timezone.now() + timedelta(hours=settings.INVITE_TOKEN_EXPIRY_HOURS)
 
     try:
@@ -1950,7 +1989,7 @@ def create_organization(request, payload: OrganizationCreateIn):
                 role="organization",
                 org_id=payload.slug.strip().lower(),
                 is_active=False,
-                invite_token=token,
+                invite_token=token_hash,
                 invite_token_expires_at=expires_at,
             )
     except (ValidationError, IntegrityError) as e:
@@ -1983,7 +2022,8 @@ def create_organization(request, payload: OrganizationCreateIn):
 @router.get("/milestones/by-project/{project_id}", auth=BearerAuth())
 def list_milestones(request, project_id: str):
     identity = _require_identity(request)
-    qs = models.Milestone.objects.filter(project_id=project_id)
+    project = _get_accessible_project(identity, project_id)
+    qs = models.Milestone.objects.filter(project=project)
     return [
         {
             "id": str(m.id), "project_id": str(m.project_id),
@@ -2003,9 +2043,7 @@ def create_milestone(request, payload: MilestoneIn):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization", "faculty", "mentor"):
         raise HttpError(403, "Insufficient permissions.")
-    project = models.Project.objects.filter(id=payload.project_id).first()
-    if project is None:
-        raise HttpError(404, "Project not found.")
+    project = _get_accessible_project(identity, payload.project_id)
     m = models.Milestone.objects.create(
         project=project, title=payload.title,
         description=payload.description, deadline=payload.deadline,
@@ -2027,9 +2065,10 @@ def create_milestone(request, payload: MilestoneIn):
 @router.put("/milestones/{milestone_id}", auth=BearerAuth())
 def update_milestone(request, milestone_id: str, payload: dict = Body(...)):
     identity = _require_identity(request)
-    m = models.Milestone.objects.filter(id=milestone_id).first()
-    if m is None:
-        raise HttpError(404, "Milestone not found.")
+    if identity.role not in ("admin", "organization", "faculty", "mentor"):
+        raise HttpError(403, "Insufficient permissions.")
+    m = _get_or_404(models.Milestone, milestone_id, "Milestone")
+    _ensure_project_access(identity, m.project)
     for field in ("title", "description", "deadline", "status"):
         if field in payload:
             setattr(m, field, payload[field])
@@ -2050,9 +2089,8 @@ def delete_milestone(request, milestone_id: str):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization", "faculty"):
         raise HttpError(403, "Access denied.")
-    m = models.Milestone.objects.filter(id=milestone_id).first()
-    if m is None:
-        raise HttpError(404, "Milestone not found.")
+    m = _get_or_404(models.Milestone, milestone_id, "Milestone")
+    _ensure_project_access(identity, m.project)
     m.delete()
     return {"ok": True}
 
@@ -2194,8 +2232,9 @@ def download_milestone_summary(
 @router.get("/tasks/by-project/{project_id}", auth=BearerAuth())
 def list_tasks(request, project_id: str):
     identity = _require_identity(request)
+    project = _get_accessible_project(identity, project_id)
     qs = models.Task.objects.select_related("assignee", "milestone").filter(
-        project_id=project_id
+        project=project
     )
     return [_serialize_task(t) for t in qs]
 
@@ -2203,8 +2242,10 @@ def list_tasks(request, project_id: str):
 @router.get("/tasks/by-milestone/{milestone_id}", auth=BearerAuth())
 def list_tasks_by_milestone(request, milestone_id: str):
     identity = _require_identity(request)
+    milestone = _get_or_404(models.Milestone, milestone_id, "Milestone")
+    _ensure_project_access(identity, milestone.project)
     qs = models.Task.objects.select_related("assignee", "milestone").filter(
-        milestone_id=milestone_id
+        milestone=milestone
     )
     return [_serialize_task(t) for t in qs]
 
@@ -2238,12 +2279,12 @@ def create_task(request, payload: TaskIn):
     if identity.role == "student" and payload.milestone_id:
         raise HttpError(403, "Students cannot set task milestones.")
 
-    project = models.Project.objects.filter(id=payload.project_id).first()
-    if project is None:
-        raise HttpError(404, "Project not found.")
+    project = _get_accessible_project(identity, payload.project_id)
     milestone = None
     if payload.milestone_id:
-        milestone = models.Milestone.objects.filter(id=payload.milestone_id).first()
+        milestone = models.Milestone.objects.filter(id=payload.milestone_id, project=project).first()
+        if milestone is None:
+            raise HttpError(400, "Milestone not found in this project.")
     assignee = None
     if payload.assignee_id:
         assignee = Identity.objects.filter(
@@ -2258,7 +2299,7 @@ def create_task(request, payload: TaskIn):
             status=payload.status, firestore_id=str(uuid.uuid4()),
         )
         for dep_id in payload.dependencies:
-            dep = models.Task.objects.filter(id=dep_id).first()
+            dep = models.Task.objects.filter(id=dep_id, project=project).first()
             if dep:
                 models.TaskDependency.objects.create(from_task=dep, to_task=t)
         if milestone is not None:
@@ -2358,9 +2399,10 @@ def update_task(request, task_id: str, payload: dict = Body(...)):
 @router.delete("/tasks/{task_id}", auth=BearerAuth())
 def delete_task(request, task_id: str):
     identity = _require_identity(request)
-    t = models.Task.objects.filter(id=task_id).first()
-    if t is None:
-        raise HttpError(404, "Task not found.")
+    t = _get_or_404(models.Task, task_id, "Task")
+    _ensure_project_access(identity, t.project)
+    if identity.role == "student" and t.assignee_id != identity.id:
+        raise HttpError(403, "Students can only delete tasks assigned to them.")
     t.delete()
     return {"ok": True}
 
@@ -2370,16 +2412,19 @@ def delete_task(request, task_id: str):
 @router.get("/comments/by-project/{project_id}", auth=BearerAuth())
 def list_comments(request, project_id: str):
     identity = _require_identity(request)
-    qs = models.Comment.objects.select_related("author").filter(project_id=project_id)
+    project = _get_accessible_project(identity, project_id)
+    qs = models.Comment.objects.select_related("author").filter(project=project)
     return [_serialize_comment(c) for c in qs]
 
 
 @router.post("/comments", auth=BearerAuth())
 def create_comment(request, payload: CommentIn):
     identity = _require_identity(request)
-    project = models.Project.objects.filter(id=payload.project_id).first()
-    if project is None:
-        raise HttpError(404, "Project not found.")
+    project = _get_accessible_project(identity, payload.project_id)
+    if payload.task_id and not models.Task.objects.filter(id=payload.task_id, project=project).exists():
+        raise HttpError(400, "Task not found in this project.")
+    if payload.milestone_id and not models.Milestone.objects.filter(id=payload.milestone_id, project=project).exists():
+        raise HttpError(400, "Milestone not found in this project.")
     c = models.Comment.objects.create(
         project=project, author=identity,
         task_id=payload.task_id or None,
@@ -2394,9 +2439,8 @@ def create_comment(request, payload: CommentIn):
 @router.delete("/comments/{comment_id}", auth=BearerAuth())
 def delete_comment(request, comment_id: str):
     identity = _require_identity(request)
-    c = models.Comment.objects.filter(id=comment_id).first()
-    if c is None:
-        raise HttpError(404, "Comment not found.")
+    c = _get_or_404(models.Comment, comment_id, "Comment")
+    _ensure_project_access(identity, c.project)
     if identity.role not in ("admin", "organization") and c.author_id != identity.id:
         raise HttpError(403, "Access denied.")
     c.delete()
@@ -2408,7 +2452,8 @@ def delete_comment(request, comment_id: str):
 @router.get("/feedback/by-project/{project_id}", auth=BearerAuth())
 def list_feedback(request, project_id: str):
     identity = _require_identity(request)
-    qs = models.MentorFeedback.objects.select_related("mentor").filter(project_id=project_id)
+    project = _get_accessible_project(identity, project_id)
+    qs = models.MentorFeedback.objects.select_related("mentor").filter(project=project)
     return [_serialize_feedback(f) for f in qs]
 
 
@@ -2417,9 +2462,7 @@ def create_feedback(request, payload: MentorFeedbackIn):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization", "mentor", "faculty"):
         raise HttpError(403, "Insufficient permissions.")
-    project = models.Project.objects.filter(id=payload.project_id).first()
-    if project is None:
-        raise HttpError(404, "Project not found.")
+    project = _get_accessible_project(identity, payload.project_id)
     f = models.MentorFeedback.objects.create(
         mentor=identity, project=project,
         feedback_text=payload.feedback_text,
@@ -2432,9 +2475,8 @@ def create_feedback(request, payload: MentorFeedbackIn):
 @router.delete("/feedback/{feedback_id}", auth=BearerAuth())
 def delete_feedback(request, feedback_id: str):
     identity = _require_identity(request)
-    f = models.MentorFeedback.objects.filter(id=feedback_id).first()
-    if f is None:
-        raise HttpError(404, "Feedback not found.")
+    f = _get_or_404(models.MentorFeedback, feedback_id, "Feedback")
+    _ensure_project_access(identity, f.project)
     if identity.role not in ("admin", "organization") and f.mentor_id != identity.id:
         raise HttpError(403, "Access denied.")
     f.delete()
@@ -2446,16 +2488,15 @@ def delete_feedback(request, feedback_id: str):
 @router.get("/logs/by-project/{project_id}", auth=BearerAuth())
 def list_logs(request, project_id: str):
     identity = _require_identity(request)
-    qs = models.WeeklyLog.objects.select_related("author").filter(project_id=project_id)
+    project = _get_accessible_project(identity, project_id)
+    qs = models.WeeklyLog.objects.select_related("author").filter(project=project)
     return [_serialize_log(l) for l in qs]
 
 
 @router.post("/logs", auth=BearerAuth())
 def create_log(request, payload: WeeklyLogIn):
     identity = _require_identity(request)
-    project = models.Project.objects.filter(id=payload.project_id).first()
-    if project is None:
-        raise HttpError(404, "Project not found.")
+    project = _get_accessible_project(identity, payload.project_id)
     l = models.WeeklyLog.objects.create(
         project=project, author=identity,
         week_number=payload.week_number,
@@ -2469,9 +2510,8 @@ def create_log(request, payload: WeeklyLogIn):
 @router.put("/logs/{log_id}", auth=BearerAuth())
 def update_log(request, log_id: str, payload: dict = Body(...)):
     identity = _require_identity(request)
-    l = models.WeeklyLog.objects.filter(id=log_id).first()
-    if l is None:
-        raise HttpError(404, "Log not found.")
+    l = _get_or_404(models.WeeklyLog, log_id, "Log")
+    _ensure_project_access(identity, l.project)
     if identity.role in ("mentor", "faculty") or l.author_id == identity.id:
         for field in ("content", "status", "feedback"):
             if field in payload:
@@ -2484,9 +2524,8 @@ def update_log(request, log_id: str, payload: dict = Body(...)):
 @router.delete("/logs/{log_id}", auth=BearerAuth())
 def delete_log(request, log_id: str):
     identity = _require_identity(request)
-    l = models.WeeklyLog.objects.filter(id=log_id).first()
-    if l is None:
-        raise HttpError(404, "Log not found.")
+    l = _get_or_404(models.WeeklyLog, log_id, "Log")
+    _ensure_project_access(identity, l.project)
     if identity.role not in ("admin", "organization") and l.author_id != identity.id:
         raise HttpError(403, "Access denied.")
     l.delete()
@@ -2540,7 +2579,8 @@ def _resolve_attendee(value: str) -> Identity:
 @router.get("/meetings/by-project/{project_id}", auth=BearerAuth())
 def list_meetings(request, project_id: str):
     identity = _require_identity(request)
-    qs = models.Meeting.objects.filter(project_id=project_id)
+    project = _get_accessible_project(identity, project_id)
+    qs = models.Meeting.objects.filter(project=project)
     return [_serialize_meeting(m) for m in qs]
 
 
@@ -2549,9 +2589,7 @@ def create_meeting(request, payload: MeetingIn):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization", "faculty", "mentor"):
         raise HttpError(403, "Insufficient permissions.")
-    project = models.Project.objects.filter(id=payload.project_id).first()
-    if project is None:
-        raise HttpError(404, "Project not found.")
+    project = _get_accessible_project(identity, payload.project_id)
     attendee_identities = []
     seen_ids = set()
     for attendee_id in dict.fromkeys(payload.attendees):
@@ -2577,9 +2615,8 @@ def update_meeting(request, meeting_id: str, payload: dict = Body(...)):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization", "faculty", "mentor"):
         raise HttpError(403, "Insufficient permissions.")
-    m = models.Meeting.objects.filter(id=meeting_id).first()
-    if m is None:
-        raise HttpError(404, "Meeting not found.")
+    m = _get_or_404(models.Meeting, meeting_id, "Meeting")
+    _ensure_project_access(identity, m.project)
     for field in ("title", "date", "link", "status", "minutes", "next_steps", "student_notes"):
         if field in payload:
             value = payload[field]
@@ -2688,9 +2725,8 @@ def delete_meeting(request, meeting_id: str):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization"):
         raise HttpError(403, "Access denied.")
-    m = models.Meeting.objects.filter(id=meeting_id).first()
-    if m is None:
-        raise HttpError(404, "Meeting not found.")
+    m = _get_or_404(models.Meeting, meeting_id, "Meeting")
+    _ensure_project_access(identity, m.project)
     m.delete()
     return {"ok": True}
 
@@ -2724,7 +2760,8 @@ def mark_notification_read(request, notification_id: str):
 @router.get("/evaluations/by-project/{project_id}", auth=BearerAuth())
 def list_evaluations(request, project_id: str):
     identity = _require_identity(request)
-    qs = models.Evaluation.objects.filter(project_id=project_id)
+    project = _get_accessible_project(identity, project_id)
+    qs = models.Evaluation.objects.filter(project=project)
     return [_serialize_evaluation(e) for e in qs]
 
 
@@ -2733,11 +2770,9 @@ def create_evaluation(request, payload: EvaluationIn):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization", "faculty", "mentor"):
         raise HttpError(403, "Insufficient permissions.")
-    project = models.Project.objects.filter(id=payload.project_id).first()
-    student = Identity.objects.filter(id=payload.student_id).first()
-    mentor = Identity.objects.filter(id=payload.mentor_id).first()
-    if not all([project, student, mentor]):
-        raise HttpError(404, "Referenced entity not found.")
+    project = _get_accessible_project(identity, payload.project_id)
+    student = _get_or_404(Identity, payload.student_id, "Student")
+    mentor = _get_or_404(Identity, payload.mentor_id, "Mentor")
     e = models.Evaluation.objects.create(
         project=project, student=student, mentor=mentor,
         communication_score=payload.communication_score,
@@ -2755,9 +2790,8 @@ def delete_evaluation(request, evaluation_id: str):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization", "faculty"):
         raise HttpError(403, "Access denied.")
-    e = models.Evaluation.objects.filter(id=evaluation_id).first()
-    if e is None:
-        raise HttpError(404, "Evaluation not found.")
+    e = _get_or_404(models.Evaluation, evaluation_id, "Evaluation")
+    _ensure_project_access(identity, e.project)
     e.delete()
     return {"ok": True}
 
@@ -2793,8 +2827,13 @@ def create_template(request, payload: TemplateIn):
     if identity.role not in ("admin", "organization"):
         raise HttpError(403, "Insufficient permissions.")
     org = None
-    if payload.org_id:
-        org = models.Organization.objects.filter(id=payload.org_id).first()
+    if identity.role == "organization":
+        # Org admins always create templates for their own organization.
+        org = _resolve_org(identity)
+        if org is None:
+            raise HttpError(403, "Access denied.")
+    elif payload.org_id:
+        org = _get_or_404(models.Organization, payload.org_id, "Organization")
     t = models.Template.objects.create(
         org=org, title=payload.title, description=payload.description,
         phases=payload.phases, milestones=payload.milestones,
@@ -2813,9 +2852,10 @@ def create_template(request, payload: TemplateIn):
 @router.put("/templates/{template_id}", auth=BearerAuth())
 def update_template(request, template_id: str, payload: dict = Body(...)):
     identity = _require_identity(request)
-    t = models.Template.objects.filter(id=template_id).first()
-    if t is None:
-        raise HttpError(404, "Template not found.")
+    if identity.role not in ("admin", "organization"):
+        raise HttpError(403, "Insufficient permissions.")
+    t = _get_or_404(models.Template, template_id, "Template")
+    _ensure_same_org(identity, t.org)
     for field in ("title", "description", "phases", "milestones"):
         if field in payload:
             setattr(t, field, payload[field])
@@ -2835,8 +2875,7 @@ def delete_template(request, template_id: str):
     identity = _require_identity(request)
     if identity.role not in ("admin", "organization"):
         raise HttpError(403, "Access denied.")
-    t = models.Template.objects.filter(id=template_id).first()
-    if t is None:
-        raise HttpError(404, "Template not found.")
+    t = _get_or_404(models.Template, template_id, "Template")
+    _ensure_same_org(identity, t.org)
     t.delete()
     return {"ok": True}

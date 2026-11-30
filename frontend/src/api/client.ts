@@ -54,10 +54,46 @@ export function setOnSessionExpired(cb: () => void) {
   _onSessionExpired = cb;
 }
 
-function postRefresh(): Promise<Response> {
+// ---------------------------------------------------------------------------
+// CSRF: the backend's auth endpoints use Django's csrf_protect. The token lives
+// in the `csrftoken` cookie (set by GET /auth/csrf) and must be echoed back in
+// the X-CSRFToken header on every unsafe request.
+// ---------------------------------------------------------------------------
+
+const UNSAFE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+let _csrfPromise: Promise<string | null> | null = null;
+
+function readCsrfCookie(): string | null {
+  const match = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+async function getCsrfToken(): Promise<string | null> {
+  const existing = readCsrfCookie();
+  if (existing) return existing;
+  if (!_csrfPromise) {
+    _csrfPromise = fetch(`${BASE_URL}/auth/csrf`, { credentials: 'include' })
+      .then(() => readCsrfCookie())
+      .catch(() => null)
+      .finally(() => {
+        _csrfPromise = null;
+      });
+  }
+  return _csrfPromise;
+}
+
+async function withCsrf(method: string | undefined, headers: Record<string, string>): Promise<void> {
+  if (!UNSAFE_METHODS.has((method || 'GET').toUpperCase())) return;
+  const token = await getCsrfToken();
+  if (token) headers['X-CSRFToken'] = token;
+}
+
+async function postRefresh(): Promise<Response> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  await withCsrf('POST', headers);
   return fetch(`${BASE_URL}/auth/refresh`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     credentials: 'include', // send the httpOnly refresh cookie
     body: JSON.stringify({}), // empty body — backend requires valid JSON when Content-Type is set
   });
@@ -131,6 +167,8 @@ export async function request<T>(
   if (_accessToken) {
     headers['Authorization'] = `Bearer ${_accessToken}`;
   }
+
+  await withCsrf(options.method, headers);
 
   // Always include credentials so the refresh cookie is sent on /refresh
   const res = await fetch(url, { ...options, headers, credentials: 'include' });

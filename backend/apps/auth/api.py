@@ -1,5 +1,6 @@
 from datetime import timedelta
 import hashlib
+import logging
 import secrets as _secrets  # renamed to avoid shadowing
 
 from django.conf import settings
@@ -9,7 +10,7 @@ from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.http import JsonResponse
 from django.utils import timezone
-from django.views.decorators.csrf import csrf_protect
+from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from ninja import Router, Body
 from ninja.errors import HttpError
 
@@ -63,6 +64,8 @@ except Exception:  # pragma: no cover
     _clear_idp_cookie = None
     _revoke_idp_sessions_for_session = None
     _revoke_idp_sessions_for_identity = None
+
+logger = logging.getLogger(__name__)
 
 router = Router(tags=["auth"])
 
@@ -152,6 +155,18 @@ def _invite_expiry():
 # ---------------------------------------------------------------------------
 # Public endpoints
 # ---------------------------------------------------------------------------
+
+
+@router.get("/csrf")
+@ensure_csrf_cookie
+def csrf(request):
+    """Set the `csrftoken` cookie.
+
+    The state-changing auth endpoints are wrapped in @csrf_protect, so browser
+    clients must fetch this once and echo the cookie value back in the
+    X-CSRFToken header on unsafe requests.
+    """
+    return JsonResponse({"ok": True})
 
 
 @router.post("/register", response=TokenOut)
@@ -797,6 +812,9 @@ def resend_invite(request, payload: ResendInviteIn):
     if identity is None:
         raise HttpError(404, "User not found.")
 
+    if request.auth.role == "organization" and identity.org_id != request.auth.org_id:
+        raise HttpError(403, "Access denied.")
+
     if identity.is_active:
         raise HttpError(400, "This account is already active. No invite to resend.")
 
@@ -938,9 +956,16 @@ def update_user(request, user_id: str, payload: dict = Body(...)):
         raise HttpError(404, "User not found.")
     if identity.role == "organization" and i.org_id != identity.org_id:
         raise HttpError(403, "Access denied.")
-    for field in ("name", "role"):
-        if field in payload:
-            setattr(i, field, payload[field])
+    if "role" in payload and payload["role"] != i.role:
+        # Same guard as the invite endpoints: valid role only, and organization
+        # admins can never grant (or strip) admin/organization roles.
+        _validate_invite_role(identity, payload["role"])
+        if identity.role == "organization" and i.role in ("admin", "organization"):
+            raise HttpError(403, "Organization admins cannot change admin or organization accounts.")
+    if "name" in payload:
+        i.name = payload["name"]
+    if "role" in payload:
+        i.role = payload["role"]
     if "contactNo" in payload:
         i.contact_no = payload["contactNo"]
     if "isActive" in payload:

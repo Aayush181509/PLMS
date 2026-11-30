@@ -12,7 +12,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils.text import slugify
 
-from apps.core.gitlab_client import get_client, GitLabError, DEVELOPER, MAINTAINER, REPORTER
+from apps.core.gitlab_client import get_client, is_configured, GitLabError, DEVELOPER, MAINTAINER, REPORTER
 from apps.core.gitlab_users import ensure_gitlab_user
 from apps.core import models as core_models
 from apps.auth.models import Identity
@@ -108,8 +108,13 @@ def provision(project: core_models.Project) -> None:
     Provision a GitLab repository for the project.
 
     This function NEVER raises. On any exception, it sets repo_status="failed"
-    and logs the error without exposing secrets.
+    and logs the error without exposing secrets. When GitLab is not configured
+    it is a no-op and the project keeps repo_status="none".
     """
+    if not is_configured():
+        logger.info("GitLab not configured; skipping repo provisioning for project %s", project.id)
+        return
+
     # Mark as pending
     project.repo_status = core_models.RepoStatus.PENDING
     project.save(update_fields=["repo_status", "updated_at"])
@@ -156,7 +161,7 @@ def sync_members(project: core_models.Project) -> None:
     - All members are ensured to have GitLab accounts via ensure_gitlab_user
     - Members are added/updated via set_member (no email invitations)
     """
-    if not project.gitlab_project_id:
+    if not project.gitlab_project_id or not is_configured():
         return
 
     client = get_client()

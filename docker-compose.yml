@@ -37,6 +37,8 @@ services:
       - ALLOWED_HOSTS=localhost,127.0.0.1,pmls.localtest.me,gitlab.localtest.me,plms-backend,backend
       - ALLOWED_ORIGINS=http://pmls.localtest.me:5173,http://localhost:5173
       - GITLAB_PUBLIC_URL=http://gitlab.localtest.me:8929
+      # Dev runs over plain HTTP; a Secure refresh cookie would be dropped.
+      - COOKIE_SECURE=False
     depends_on:
       db:
         condition: service_healthy

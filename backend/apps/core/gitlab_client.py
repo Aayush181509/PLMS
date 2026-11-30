@@ -648,6 +648,15 @@ class FakeGitLabClient:
         return {}
 
 
+def is_configured() -> bool:
+    """True when a GitLab service token is set.
+
+    GitLab is optional: with GITLAB_SYNC_TOKEN empty, PLMS runs without repo
+    provisioning or account sync instead of failing requests.
+    """
+    return bool(getattr(settings, "GITLAB_SYNC_TOKEN", ""))
+
+
 def get_client() -> GitLabClient:
     """Get a configured GitLabClient instance."""
     return GitLabClient()
