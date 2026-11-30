@@ -4,7 +4,7 @@ A step-by-step walkthrough from `git clone` to a running deployment.
 
 - **Part A** — run on your own machine with Docker (recommended)
 - **Part B** — run on your machine without Docker (optional)
-- **Part C** — deploy to the server (http://103.235.196.92) behind its nginx
+- **Part C** — deploy to the server (https://module.kingscollege.edu.np) behind its nginx
 - **Part D** — day-to-day operations (updates, backups, logs)
 - **Part E** — troubleshooting
 
@@ -22,7 +22,7 @@ There is **one** `docker-compose.yml` and **one** settings file, `.env`, at the 
 |---|---|---|
 | Backend | Django dev server, live code reload | gunicorn |
 | Frontend | Vite dev server, live reload | built static files (`serve`) |
-| Open in browser | http://localhost:5173 | http://103.235.196.92 (server nginx) |
+| Open in browser | http://localhost:5173 | https://module.kingscollege.edu.np (server nginx) |
 | Containers | `plms-db`, `plms-redis`, `plms-backend`, `plms-frontend` | same names |
 | Data volumes | `plms_pgdata` (database), `plms_media` (uploads) | same |
 
@@ -37,7 +37,7 @@ to the frontend. That keeps login cookies simple — no CORS, no special host na
 dev:   browser ─► localhost:5173 (Vite) ─┬─ /api ─► backend:8000 ─► db, redis
                                          └─ app
 
-prod:  browser ─► 103.235.196.92 nginx (80) ─┬─ /api ─► 127.0.0.1:8005 (backend) ─► db, redis
+prod:  browser ─► Cloudflare ─► module.kingscollege.edu.np nginx (443) ─┬─ /api ─► 127.0.0.1:8005 (backend) ─► db, redis
                                              └─ /    ─► 127.0.0.1:3005 (frontend)
 ```
 
@@ -191,19 +191,21 @@ Only if you cannot use Docker.
 
 ---
 
-## Part C — Deploy to the server (http://103.235.196.92)
+## Part C — Deploy to the server (https://module.kingscollege.edu.np)
 
-The server's own nginx keeps port 80. PLMS runs in Docker and listens only on
+The server's own nginx keeps ports 80/443 and the TLS certificate. PLMS runs in Docker and listens only on
 `127.0.0.1:8005` (API) and `127.0.0.1:3005` (web app); nginx forwards to them.
 
 ```
-browser ─► http://103.235.196.92 (server nginx :80) ─┬─ /api/ ─► 127.0.0.1:8005  plms-backend ─► plms-db, plms-redis
-                                                      └─ /     ─► 127.0.0.1:3005  plms-frontend
+browser ─► Cloudflare ─► https://module.kingscollege.edu.np (server nginx :443) ─┬─ /api/ ─► 127.0.0.1:8005  plms-backend ─► plms-db, plms-redis
+                                                          └─ /     ─► 127.0.0.1:3005  plms-frontend
 ```
 
 ### C1. Requirements
 
 - Ubuntu/Debian server at `103.235.196.92` with nginx installed, `sudo` access
+- DNS: `module.kingscollege.edu.np` → `103.235.196.92` via Cloudflare (see C7)
+- Ports 80 and 443 reachable from the internet (Cloudflare connects to them)
 - Ports 8005 and 3005 free on the server — check with
   `sudo ss -ltnp | grep -E ':(8005|3005)\b'` (if taken, change `BACKEND_PORT` /
   `FRONTEND_PORT` in `.env` and the two `proxy_pass` lines in the nginx file)
@@ -250,11 +252,11 @@ COMPOSE_PROFILES=prod
 DJANGO_DEBUG=False
 BACKEND_PORT=8005
 FRONTEND_PORT=3005
-FRONTEND_URL=http://103.235.196.92
-ALLOWED_HOSTS=103.235.196.92,localhost,127.0.0.1,backend
-CSRF_TRUSTED_ORIGINS=http://103.235.196.92
-ALLOWED_ORIGINS=http://103.235.196.92
-COOKIE_SECURE=False
+FRONTEND_URL=https://module.kingscollege.edu.np
+ALLOWED_HOSTS=module.kingscollege.edu.np,localhost,127.0.0.1,backend
+CSRF_TRUSTED_ORIGINS=https://module.kingscollege.edu.np
+ALLOWED_ORIGINS=https://module.kingscollege.edu.np
+COOKIE_SECURE=True
 TRUSTED_PROXIES=172.30.250.1
 # + generated DJANGO_SECRET_KEY, JWT_SECRET, DB_PASSWORD, SEED_ACCOUNTS_PASSWORD
 # + RESEND_API_KEY / DEFAULT_FROM_EMAIL
@@ -306,26 +308,54 @@ curl http://127.0.0.1:8005/api/health     # {"status": "ok"}
 curl -I http://127.0.0.1:3005             # HTTP/1.1 200 OK
 ```
 
-### C7. Point nginx at it
+### C7. Cloudflare, certificate and nginx
+
+`module.kingscollege.edu.np` is served through **Cloudflare** (proxied). Visitors connect to
+Cloudflare over HTTPS, and Cloudflare connects to this server. Do these once in the
+Cloudflare dashboard for `kingscollege.edu.np` (or ask whoever manages it):
+
+1. **DNS** → `A` record `module` → `103.235.196.92`, proxy status **Proxied** (orange cloud).
+2. **SSL/TLS → Overview** → encryption mode **Full (strict)**.
+   (Not "Flexible" — that causes an endless redirect loop.)
+3. **SSL/TLS → Origin Server → Create Certificate** → RSA, hostname
+   `module.kingscollege.edu.np`, 15 years. Copy both blocks it shows.
+
+On the server, save the certificate and key, then install the nginx site:
 
 ```bash
+sudo mkdir -p /etc/ssl/cloudflare
+sudo nano /etc/ssl/cloudflare/module.kingscollege.edu.np.pem      # paste "Origin Certificate"
+sudo nano /etc/ssl/cloudflare/module.kingscollege.edu.np.key      # paste "Private Key"
+sudo chmod 600 /etc/ssl/cloudflare/module.kingscollege.edu.np.key
+
 sudo cp deploy/nginx-plms.conf.example /etc/nginx/sites-available/plms
 sudo ln -s /etc/nginx/sites-available/plms /etc/nginx/sites-enabled/plms
-sudo rm -f /etc/nginx/sites-enabled/default    # only if the default site grabs the IP
 sudo nginx -t && sudo systemctl reload nginx
-curl http://103.235.196.92/api/health           # {"status": "ok"}
+curl https://module.kingscollege.edu.np/api/health          # {"status": "ok"}
 ```
 
-If your nginx uses `/etc/nginx/conf.d/` instead, copy the file there as `plms.conf`.
-If another `server` block already uses `server_name 103.235.196.92` or
-`default_server` on port 80, merge the two `location` blocks into it instead.
+The site file redirects HTTP to HTTPS, terminates TLS with the origin certificate,
+and restores each visitor's real IP from Cloudflare's `CF-Connecting-IP` header
+(login rate limits are per IP).
 
-Firewall (if `ufw` is enabled): `sudo ufw allow 'Nginx HTTP'`. Ports 8005/3005
-need **no** firewall rule — they only listen on 127.0.0.1.
+> **Not using Cloudflare's proxy** (grey cloud / DNS only)? Remove the
+> `ssl_certificate` lines and the `set_real_ip_from` / `real_ip_header` block from
+> the site file, and get a Let's Encrypt certificate instead:
+> `sudo apt install -y certbot python3-certbot-nginx && sudo certbot --nginx -d module.kingscollege.edu.np --redirect`
+
+If your nginx uses `/etc/nginx/conf.d/` instead, copy the file there as `plms.conf`.
+If another `server` block already uses `server_name module.kingscollege.edu.np`, merge the
+`location` blocks into it instead.
+
+Firewall (if `ufw` is enabled): `sudo ufw allow 'Nginx Full'` (80 + 443). Ports
+8005/3005 need **no** firewall rule — they only listen on 127.0.0.1.
+
+**HTTPS must work before logging in** — `.env` sets `COOKIE_SECURE=True`, so the
+login cookie is only sent over `https://`.
 
 ### C8. First login
 
-Open **http://103.235.196.92**, log in as `admin@plms.edu` with the
+Open **https://module.kingscollege.edu.np**, log in as `admin@plms.edu` with the
 `SEED_ACCOUNTS_PASSWORD` from `.env` (`grep SEED_ACCOUNTS_PASSWORD ~/PLMS/.env`),
 then **change the password** (Settings → Change password).
 
@@ -340,17 +370,14 @@ docker compose exec backend python manage.py seed_mentorship /tmp/cohort.xlsx --
 docker compose exec backend rm /tmp/cohort.xlsx && rm /tmp/cohort.xlsx
 ```
 
-### C9. Later: domain + HTTPS
+### C9. Changing the domain later
 
-Plain HTTP sends passwords unencrypted — move to HTTPS once you have a domain:
-
-1. Point the domain's DNS `A` record at `103.235.196.92`.
-2. In the nginx file set `server_name plms.your-domain.com;`, reload, then
-   `sudo certbot --nginx -d plms.your-domain.com`.
-3. In `.env`: `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, `ALLOWED_ORIGINS` →
-   `https://plms.your-domain.com`; add the domain to `ALLOWED_HOSTS`;
-   `COOKIE_SECURE=True`.
-4. `docker compose up -d`
+1. Point the new name's DNS `A` record at `103.235.196.92`.
+2. Create a Cloudflare origin certificate for the new name (C7), update
+   `server_name` and the `ssl_certificate` paths in `/etc/nginx/sites-available/plms`,
+   and reload nginx.
+3. In `.env` update `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, `ALLOWED_ORIGINS`
+   (`https://<new-domain>`) and `ALLOWED_HOSTS`, then `docker compose up -d`.
 
 ---
 
@@ -415,12 +442,16 @@ docker run --rm -v plms_media:/data -v ~/backups:/backup alpine \
 
 | Symptom | Fix |
 |---|---|
-| Login fails with "CSRF verification failed" (403) | `CSRF_TRUSTED_ORIGINS` must exactly match the browser address (`http://103.235.196.92`, no trailing slash). Then `docker compose up -d`. |
-| Logged out after every refresh | `COOKIE_SECURE=True` on a plain-HTTP site. Use `False` until HTTPS is set up. |
+| Login fails with "CSRF verification failed" (403) | `CSRF_TRUSTED_ORIGINS` must exactly match the browser address (`https://module.kingscollege.edu.np`, no trailing slash). Then `docker compose up -d`. |
+| Login works but you're logged out on refresh / login silently fails | Site opened over `http://` while `COOKIE_SECURE=True`. Finish the HTTPS setup (C7) and use `https://`. |
 | Backend exits: `REDIS_URL must be set` | Run through docker compose (it starts Redis and sets `REDIS_URL`). |
 | Backend exits: `JWT_SECRET must be set ... at least 32 bytes` | Use a longer `JWT_SECRET`. |
-| `DisallowedHost` / 400 Bad Request | The address in the browser must be listed in `ALLOWED_HOSTS` (`103.235.196.92`). |
-| Browser shows the nginx welcome page or another site | Another server block answers for the IP — remove `sites-enabled/default` or merge the `location` blocks (C7). |
+| `DisallowedHost` / 400 Bad Request | The address in the browser must be listed in `ALLOWED_HOSTS` (`module.kingscollege.edu.np`). |
+| Browser shows the nginx welcome page or another site | The PLMS site isn't enabled or another `server` block wins — check `sudo nginx -T \| grep server_name` (C7). |
+| Cloudflare error 521 / 522 | Cloudflare can't reach the server: nginx not running, site not enabled, or ports 80/443 blocked by the firewall. |
+| Cloudflare error 525 / 526 | TLS problem between Cloudflare and nginx: origin certificate missing/wrong, or SSL mode isn't "Full (strict)". |
+| "Too many redirects" | Cloudflare SSL mode is "Flexible" — set it to "Full (strict)". |
+| Cloudflare 502 | nginx is up but PLMS containers aren't — `docker compose ps`, `docker compose logs backend`. |
 | nginx 502 Bad Gateway | Containers not running (`docker compose ps`) or `BACKEND_PORT` / `FRONTEND_PORT` differ from the nginx config. |
 | Everyone hits "Rate limit exceeded" | Set `TRUSTED_PROXIES` to the address in `docker compose logs backend` access lines (normally `172.30.250.1`). |
 | `Pool overlaps with other one on this host` | Change `DOCKER_SUBNET` in `.env` (and `TRUSTED_PROXIES` to its `.1` address). |

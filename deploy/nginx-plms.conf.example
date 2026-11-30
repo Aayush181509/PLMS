@@ -1,20 +1,63 @@
-# PLMS site for the server's own nginx (http://103.235.196.92).
+# PLMS site for the server's own nginx — https://module.kingscollege.edu.np
+#
+# The domain is proxied by Cloudflare (orange cloud). Setup:
+#   1. Cloudflare DNS: A  module  ->  103.235.196.92  (Proxied)
+#   2. Cloudflare SSL/TLS -> Overview: mode "Full (strict)"
+#   3. Cloudflare SSL/TLS -> Origin Server -> Create Certificate (RSA, 15 years,
+#      hostname module.kingscollege.edu.np). Save on the server as:
+#        /etc/ssl/cloudflare/module.kingscollege.edu.np.pem   (certificate)
+#        /etc/ssl/cloudflare/module.kingscollege.edu.np.key   (private key, chmod 600)
+#
 # Install:
 #   sudo cp deploy/nginx-plms.conf.example /etc/nginx/sites-available/plms
 #   sudo ln -s /etc/nginx/sites-available/plms /etc/nginx/sites-enabled/plms
 #   sudo nginx -t && sudo systemctl reload nginx
 #
-# If another site on this server already answers for the bare IP (e.g. the
-# distro's "default" site), disable it so this block receives the requests:
-#   sudo rm /etc/nginx/sites-enabled/default
-#
-# Later, with a domain: set server_name to the domain, run
-#   sudo certbot --nginx -d plms.your-domain.com
-# and switch the URLs in .env to https:// with COOKIE_SECURE=True.
+# Not using Cloudflare's proxy? Delete the ssl_certificate lines and the
+# set_real_ip_from/real_ip_header block, keep only the port-80 server with the
+# locations, and run: sudo certbot --nginx -d module.kingscollege.edu.np --redirect
 
+# HTTP -> HTTPS
 server {
     listen 80;
-    server_name 103.235.196.92;
+    listen [::]:80;
+    server_name module.kingscollege.edu.np;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name module.kingscollege.edu.np;
+
+    ssl_certificate     /etc/ssl/cloudflare/module.kingscollege.edu.np.pem;
+    ssl_certificate_key /etc/ssl/cloudflare/module.kingscollege.edu.np.key;
+
+    # Real visitor IP from Cloudflare (login rate limits are per IP).
+    # Current ranges: https://www.cloudflare.com/ips/
+    set_real_ip_from 173.245.48.0/20;
+    set_real_ip_from 103.21.244.0/22;
+    set_real_ip_from 103.22.200.0/22;
+    set_real_ip_from 103.31.4.0/22;
+    set_real_ip_from 141.101.64.0/18;
+    set_real_ip_from 108.162.192.0/18;
+    set_real_ip_from 190.93.240.0/20;
+    set_real_ip_from 188.114.96.0/20;
+    set_real_ip_from 197.234.240.0/22;
+    set_real_ip_from 198.41.128.0/17;
+    set_real_ip_from 162.158.0.0/15;
+    set_real_ip_from 104.16.0.0/13;
+    set_real_ip_from 104.24.0.0/14;
+    set_real_ip_from 172.64.0.0/13;
+    set_real_ip_from 131.0.72.0/22;
+    set_real_ip_from 2400:cb00::/32;
+    set_real_ip_from 2606:4700::/32;
+    set_real_ip_from 2803:f800::/32;
+    set_real_ip_from 2405:b500::/32;
+    set_real_ip_from 2405:8100::/32;
+    set_real_ip_from 2a06:98c0::/29;
+    set_real_ip_from 2c0f:f248::/32;
+    real_ip_header CF-Connecting-IP;
 
     # Milestone summary uploads are up to 10 MB
     client_max_body_size 10m;
@@ -24,8 +67,10 @@ server {
         proxy_pass http://127.0.0.1:8005;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
+        # Only the verified visitor IP — never pass client-supplied X-Forwarded-For,
+        # the backend uses the first entry for login rate limiting.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
     }
 
     # Everything else -> built React app (FRONTEND_PORT in .env)
