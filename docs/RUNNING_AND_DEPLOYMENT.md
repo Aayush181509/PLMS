@@ -4,24 +4,42 @@ A step-by-step walkthrough from `git clone` to a running deployment.
 
 - **Part A** — run on your own machine with Docker (recommended)
 - **Part B** — run on your machine without Docker (optional)
-- **Part C** — deploy to a Linux server with Docker
+- **Part C** — deploy to a server behind the server's existing nginx
 - **Part D** — day-to-day operations (updates, backups, logs)
 - **Part E** — troubleshooting
 
-> GitLab integration is currently **disabled** (leave `GITLAB_SYNC_TOKEN` empty).
-> Projects are created without repositories. GitLab setup will get its own guide.
+> GitLab integration is currently **disabled** (keep `GITLAB_SYNC_TOKEN` empty).
+> Projects are created without repositories. GitLab will get its own guide.
 
 ---
 
-## What you get
+## How it fits together
 
-| Part | Local (Part A) | Server (Part C) |
+There is **one** `docker-compose.yml` and **one** settings file, `.env`, at the repo root.
+`COMPOSE_PROFILES` in `.env` selects the mode:
+
+| | `COMPOSE_PROFILES=dev` | `COMPOSE_PROFILES=prod` |
 |---|---|---|
-| Compose file | `docker-compose.yml` | `docker-compose.prod.yml` |
-| Frontend | Vite dev server, hot reload, port 5173 | Built static files served by nginx |
-| Backend | Django dev server, port 8000 | gunicorn, not exposed directly |
-| Entry URL | http://pmls.localtest.me:5173 | `http://<server>:3050` |
-| Env file | `backend/.env` | `backend/.env.prod` |
+| Backend | Django dev server, live code reload | gunicorn |
+| Frontend | Vite dev server, live reload | built static files (`serve`) |
+| Open in browser | http://localhost:5173 | your domain, via the server's nginx |
+| Containers | `plms-db`, `plms-redis`, `plms-backend`, `plms-frontend` | same names |
+| Data volumes | `plms_pgdata` (database), `plms_media` (uploads) | same |
+
+Ports are published on `127.0.0.1` only (backend `8000`, frontend `5173` in dev /
+`3000` in prod), so nothing is reachable from outside the machine except through nginx.
+
+The browser always talks to one address: `/api/...` requests go to the backend
+(through the Vite dev server in dev, through your nginx in prod), everything else
+to the frontend. That keeps login cookies simple — no CORS, no special host names.
+
+```
+dev:   browser ─► localhost:5173 (Vite) ─┬─ /api ─► backend:8000 ─► db, redis
+                                         └─ app
+
+prod:  browser ─► server nginx (80/443) ─┬─ /api ─► 127.0.0.1:8000 (backend) ─► db, redis
+                                         └─ /    ─► 127.0.0.1:3000 (frontend)
+```
 
 ---
 
@@ -31,8 +49,6 @@ A step-by-step walkthrough from `git clone` to a running deployment.
 
 - [Git](https://git-scm.com/)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (Mac/Windows) or Docker Engine + Compose plugin (Linux)
-
-Check:
 
 ```bash
 git --version
@@ -47,123 +63,73 @@ git clone git@github.com:Aayush181509/PLMS.git
 cd PLMS
 ```
 
-> If the fixes are still on a branch (not yet merged into `main`), switch to it:
+> If the fixes are still on a branch (not merged into `main` yet):
 > `git switch fix/non-gitlab-issues`
 
-### A3. Create the backend environment file
+### A3. Create `.env`
 
 ```bash
-cp backend/.env.example backend/.env
+cp .env.example .env
 ```
 
-Open `backend/.env` and set at least these values:
+The defaults are ready for local development. Only change these if you like:
 
-```env
-DJANGO_DEBUG=True
-DJANGO_SECRET_KEY=any-long-random-string
-JWT_SECRET=any-long-random-string-at-least-32-characters
+- `DJANGO_SECRET_KEY`, `JWT_SECRET` — any random strings locally
+- `RESEND_API_KEY` — leave empty; emails (invite / reset links) are then printed
+  to the backend log
+- `SEED_ACCOUNTS_PASSWORD` — password of the two built-in test accounts
+  (default `ChangeMe#123`)
 
-DB_NAME=plms
-DB_USER=plms
-DB_PASSWORD=plms
-DB_HOST=db            # "db" is the database container's name — not "localhost"
-
-FRONTEND_URL=http://pmls.localtest.me:5173
-
-# Optional. Without it, emails (invite / password-reset links) are printed
-# to the backend log instead of being sent.
-RESEND_API_KEY=
-
-# Keep GitLab off for now.
-GITLAB_SYNC_TOKEN=
-
-# Password for the seeded test accounts (default: ChangeMe#123)
-SEED_ACCOUNTS_PASSWORD=ChangeMe#123
-```
-
-> `docker-compose.yml` already sets `DB_PASSWORD` for the database container to
-> `plms`. Keep `DB_PASSWORD=plms` locally, or change both places together.
-
-Generate random secrets with:
-
-```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(48))"
-```
-
-### A4. Start the stack
-
-From the repository root:
+### A4. Start
 
 ```bash
 docker compose up -d --build
 ```
 
-The first build takes a few minutes. On startup the backend automatically:
-
-1. runs database migrations, and
-2. creates two test accounts (skipped if they already exist).
-
-Watch progress:
+The first build takes a few minutes. On startup the backend runs database
+migrations and creates the test accounts. Follow it with:
 
 ```bash
-docker compose logs -f backend
+docker compose logs -f backend-dev
 ```
 
-Wait for `Starting Django dev server...`, then press `Ctrl+C` to stop following logs.
+When you see `Starting Django dev server...`, press `Ctrl+C`.
 
-### A5. Check it is running
+### A5. Open the app
 
-```bash
-curl http://localhost:8000/api/health
-# {"status": "ok"}
-```
-
-### A6. Open the app
-
-Open **http://pmls.localtest.me:5173** in your browser.
-
-> **Use `pmls.localtest.me`, not `localhost`.** The frontend calls the API at
-> `pmls.localtest.me:8000`. Login cookies only work when the page and the API use
-> the same host name. `localtest.me` is a public DNS name that always points to
-> `127.0.0.1`. If you are offline, add this line to `/etc/hosts`:
-> `127.0.0.1 pmls.localtest.me`
-
-### A7. Log in
+Open **http://localhost:5173** and log in:
 
 | Email | Role | Password |
 |---|---|---|
-| `admin@plms.edu` | Super admin | value of `SEED_ACCOUNTS_PASSWORD` |
-| `faculty@plms.edu` | Faculty | value of `SEED_ACCOUNTS_PASSWORD` |
+| `admin@plms.edu` | Super admin | `SEED_ACCOUNTS_PASSWORD` |
+| `faculty@plms.edu` | Faculty | `SEED_ACCOUNTS_PASSWORD` |
 
-Typical first steps as admin: **Organizations → create an organization**, then
-**All Users → add faculty / mentors / students** to that organization.
+Quick health check from a terminal: `curl http://localhost:5173/api/health` → `{"status": "ok"}`.
 
-When you invite someone without setting a password and no `RESEND_API_KEY` is set,
-the invite link appears in the backend log:
+Invite links (when no `RESEND_API_KEY` is set) appear in the log:
 
 ```bash
-docker compose logs backend | grep set-password
+docker compose logs backend-dev | grep set-password
 ```
 
-### A7b. Load the Kings College Project Mentorship data (optional)
+### A6. Load the Kings College Project Mentorship data (optional)
 
-Put the cohort workbook in the repository's `seed/` folder (git-ignored; never
-commit it). The dev stack mounts that folder at `/seed` in the backend container.
+Put the cohort workbook in the repository's `seed/` folder (git-ignored — never
+commit it). In dev that folder is available inside the backend at `/seed`.
 
 ```bash
-docker compose exec backend python manage.py seed_mentorship \
+docker compose exec backend-dev python manage.py seed_mentorship \
   "/seed/Cohort 6 Coaching Session (Cohort 5).xlsx" --password 'ChangeMe#123'
 ```
 
 Add `--dry-run` to preview, and `--first-session YYYY-MM-DD` to set the date of the
-first coaching session (default: 4 weeks ago, then weekly).
+first coaching session (default: 4 weeks ago, then weekly). The password must be
+at least 12 characters.
 
-This creates the **Kings College** organization and the **Project Mentorship** classroom
-(Tech department, BSIT & BSCS). It also creates the mentors, one project per team with its
-members, and each coaching session as a completed meeting with notes and feedback.
-Re-running it updates the records instead of duplicating them.
-
-Logins (all use the `--password` value):
+This creates the **Kings College** organization, the **Project Mentorship** classroom
+(Tech department, BSIT & BSCS), mentors, one project per team with its members, and
+each coaching session as a completed meeting with notes and feedback. Re-running
+updates instead of duplicating.
 
 | Account | Email |
 |---|---|
@@ -173,298 +139,227 @@ Logins (all use the `--password` value):
 
 Emails are generated and phone numbers are not imported.
 
-On the server, copy the workbook into the backend container first:
+### A7. Stop / restart / reset
 
 ```bash
-docker cp "seed/Cohort 6 Coaching Session (Cohort 5).xlsx" plms-backend-prod:/tmp/cohort.xlsx
-docker exec plms-backend-prod python manage.py seed_mentorship /tmp/cohort.xlsx --password '<strong-password>'
-docker exec plms-backend-prod rm /tmp/cohort.xlsx
+docker compose stop          # stop, keep data
+docker compose start         # start again
+docker compose down          # remove containers, keep data volumes
+docker compose down -v       # ⚠️ also deletes the database and uploads
 ```
 
-### A8. Stop / restart / reset
+### A8. Run the backend tests (optional)
 
 ```bash
-docker compose stop            # stop containers, keep data
-docker compose start           # start again
-docker compose down            # remove containers, keep database volume
-docker compose down -v         # ⚠️ also deletes the local database (all data)
-```
-
-### A9. Run the backend tests (optional)
-
-```bash
-docker compose exec backend python manage.py test apps.auth apps.core apps.oidc apps.admin_panel
+docker compose exec backend-dev python manage.py test apps.auth apps.core apps.oidc apps.admin_panel
 ```
 
 > Known issue: `test_backfill_handles_gitlab_error_gracefully` (GitLab area) never
-> finishes. If the run hangs there, press `Ctrl+C` and exclude that module.
+> finishes. If the run hangs there, press `Ctrl+C` and leave that module out.
 
 ---
 
 ## Part B — Run locally without Docker (optional)
 
-Use this only if you cannot use Docker.
+Only if you cannot use Docker.
 
-### B1. Prerequisites
-
-- Python 3.11
-- Node.js 20+
-- PostgreSQL 16 running locally, with a database and user:
-
-```sql
-CREATE USER plms WITH PASSWORD 'plms';
-CREATE DATABASE plms OWNER plms;
-```
-
-### B2. Backend
-
-```bash
-cd backend
-python3.11 -m venv venv
-source venv/bin/activate          # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env
-```
-
-In `backend/.env` set `DB_HOST=localhost`, `DJANGO_DEBUG=True`,
-`COOKIE_SECURE=False`, `FRONTEND_URL=http://localhost:5173` and the secrets from A3.
-
-```bash
-python manage.py migrate
-python manage.py seed_accounts --password 'ChangeMe#123'
-python manage.py runserver 0.0.0.0:8000
-```
-
-### B3. Frontend (new terminal)
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Open **http://localhost:5173** (here both frontend and API run on `localhost`).
+1. Install Python 3.11, Node.js 20+, PostgreSQL 16 and Redis (Redis is optional in
+   dev — without `REDIS_URL` an in-memory cache is used).
+2. Create the database:
+   ```sql
+   CREATE USER plms WITH PASSWORD 'plms';
+   CREATE DATABASE plms OWNER plms;
+   ```
+3. `cp .env.example .env` and add one line: `DB_HOST=localhost`
+   (the backend reads the root `.env` too).
+4. Backend:
+   ```bash
+   cd backend
+   python3.11 -m venv venv && source venv/bin/activate
+   pip install -r requirements.txt
+   python manage.py migrate
+   python manage.py seed_accounts --password 'ChangeMe#123'
+   python manage.py runserver 0.0.0.0:8000
+   ```
+5. Frontend (new terminal):
+   ```bash
+   cd frontend
+   npm install
+   npm run dev
+   ```
+6. Open http://localhost:5173 (Vite forwards `/api` to `localhost:8000`).
 
 ---
 
-## Part C — Deploy to a server
+## Part C — Deploy to a server (behind the server's nginx)
 
-Architecture:
+The server's own nginx stays in charge of ports 80/443 and TLS. PLMS runs in
+Docker and listens on `127.0.0.1:8000` (API) and `127.0.0.1:3000` (web app);
+nginx forwards to those two ports.
 
-```
-Browser ──► http://<server>:3050 ──► nginx container
-                                      ├── /        → built React app (static files)
-                                      └── /api/    → backend container (gunicorn :8000)
-                                                       ├── db container (PostgreSQL)
-                                                       └── redis container (rate-limit cache)
-```
+### C1. Requirements
 
-The frontend and API share one origin, so there are no CORS or cookie problems.
+- Linux server with nginx already installed, `sudo` access
+- A domain or sub-domain pointing at the server (e.g. `plms.your-domain.com`)
+- Ports 8000 and 3000 free on the server (or pick others in `.env`)
 
-### C1. Server requirements
-
-- Linux server (Ubuntu 22.04/24.04 recommended), 2 GB RAM or more
-- SSH access with `sudo`
-- Port **3050** reachable from the browser (open it in the cloud firewall / security group)
-
-### C2. Install Docker on the server
+### C2. Install Docker (skip if present)
 
 ```bash
-ssh <user>@<server-ip>
-
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker $USER
-exit                       # log out and back in so the group change applies
-ssh <user>@<server-ip>
-
+# log out and back in, then:
 docker --version && docker compose version
 ```
 
-### C3. Clone the repository on the server
+### C3. Clone
 
-The repository is private, so the server needs read access. Either add the
-server's SSH key as a **deploy key** in GitHub (repo → Settings → Deploy keys), or
-clone over HTTPS with a personal access token.
+The repository is private: add the server's SSH key as a **deploy key**
+(GitHub → repo → Settings → Deploy keys), then clone.
 
 ```bash
-ssh-keygen -t ed25519 -C "plms-server"      # press Enter for defaults
-cat ~/.ssh/id_ed25519.pub                    # paste this into GitHub → Deploy keys
+ssh-keygen -t ed25519 -C "plms-server"   # Enter for defaults
+cat ~/.ssh/id_ed25519.pub                 # paste into GitHub → Deploy keys
 
 git clone git@github.com:Aayush181509/PLMS.git
 cd PLMS
-# git switch fix/non-gitlab-issues           # only if the fixes are not merged yet
+# git switch fix/non-gitlab-issues        # only if not merged yet
 ```
 
-### C4. Create the production environment file
+### C4. Configure `.env`
 
 ```bash
-cp backend/.env.prod.example backend/.env.prod
-nano backend/.env.prod
+cp .env.example .env
+chmod 600 .env
+nano .env
 ```
 
-Replace every `<...>` value. For a server reached at `http://203.0.113.10:3050`:
+Set these (example domain `plms.your-domain.com` with HTTPS):
 
 ```env
-DJANGO_SECRET_KEY=<random>
+COMPOSE_PROFILES=prod
 DJANGO_DEBUG=False
-ALLOWED_HOSTS=203.0.113.10,backend
-ALLOWED_ORIGINS=http://203.0.113.10:3050
-CSRF_TRUSTED_ORIGINS=http://203.0.113.10:3050
-FRONTEND_URL=http://203.0.113.10:3050
-COOKIE_SECURE=False
+BACKEND_PORT=8000
+FRONTEND_PORT=3000
 
-DB_NAME=plms
-DB_USER=plms
-DB_PASSWORD=<strong-password>
-DB_HOST=db
-
+DJANGO_SECRET_KEY=<random>
 JWT_SECRET=<random, at least 32 characters>
-REDIS_URL=redis://redis:6379/0
-SEED_ACCOUNTS_PASSWORD=<initial-admin-password>
 
-RESEND_API_KEY=<your Resend key, or empty>
+FRONTEND_URL=https://plms.your-domain.com
+ALLOWED_HOSTS=plms.your-domain.com,localhost,127.0.0.1,backend
+CSRF_TRUSTED_ORIGINS=https://plms.your-domain.com
+ALLOWED_ORIGINS=https://plms.your-domain.com
+COOKIE_SECURE=True
+TRUSTED_PROXIES=172.30.250.1
+
+DB_PASSWORD=<strong password>
+SEED_ACCOUNTS_PASSWORD=<initial admin password>
+
+RESEND_API_KEY=<key, or empty>
 DEFAULT_FROM_EMAIL=PLMS <noreply@your-verified-domain>
-
-GITLAB_SYNC_TOKEN=
 ```
 
-Generate secrets on the server:
+Generate random values with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
+
+- Without HTTPS yet, use `http://...` in the three URL settings and `COOKIE_SECURE=False`.
+- `FRONTEND_URL` is used in invite / password-reset email links.
+- `TRUSTED_PROXIES=172.30.250.1` is the address nginx appears from (the fixed
+  docker network gateway), so login rate limits apply per real visitor instead of
+  to everyone at once.
+- Avoid `$` in values — docker compose would treat it as a variable.
+
+### C5. Start
 
 ```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+docker compose up -d --build
+docker compose ps
+curl http://127.0.0.1:8000/api/health    # {"status": "ok"}
+curl -I http://127.0.0.1:3000            # HTTP/1.1 200 OK
 ```
 
-Protect the file:
+### C6. Point nginx at it
 
 ```bash
-chmod 600 backend/.env.prod
+sudo cp deploy/nginx-plms.conf.example /etc/nginx/sites-available/plms
+sudo nano /etc/nginx/sites-available/plms      # set server_name
+sudo ln -s /etc/nginx/sites-available/plms /etc/nginx/sites-enabled/plms
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
-Notes:
+HTTPS (Let's Encrypt): `sudo certbot --nginx -d plms.your-domain.com`
 
-- `DJANGO_DEBUG=False` requires `JWT_SECRET` (≥ 32 characters) and `REDIS_URL`;
-  the backend refuses to start otherwise.
-- `ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` and `FRONTEND_URL` must exactly match
-  the address in the browser bar (scheme, host and port), or login fails with 403.
-- `FRONTEND_URL` is used to build invite and password-reset links in emails.
-- Resend only sends from a domain you have verified in your Resend account.
+The config sends `/api/` to `127.0.0.1:8000` and everything else to
+`127.0.0.1:3000`. If your nginx uses `conf.d/` instead of `sites-available/`, put
+the `server { ... }` block there.
 
-### C5. Build and start
+### C7. First login
+
+Open `https://plms.your-domain.com`, log in as `admin@plms.edu` with
+`SEED_ACCOUNTS_PASSWORD`, and **change the password immediately**
+(Settings → Change password).
+
+Optional — load the mentorship data on the server:
 
 ```bash
-docker compose -f docker-compose.prod.yml --env-file backend/.env.prod up -d --build
+docker cp "seed/Cohort 6 Coaching Session (Cohort 5).xlsx" plms-backend:/tmp/cohort.xlsx
+docker compose exec backend python manage.py seed_mentorship /tmp/cohort.xlsx --password '<strong-password>'
+docker compose exec backend rm /tmp/cohort.xlsx
 ```
-
-`--env-file` matters: the database container reads `DB_NAME`, `DB_USER` and
-`DB_PASSWORD` from it.
-
-The backend runs migrations and (if `SEED_ACCOUNTS_PASSWORD` is set) creates the
-seed accounts on every start; existing accounts are skipped.
-
-### C6. Verify
-
-```bash
-docker compose -f docker-compose.prod.yml ps                 # all services "Up"/"healthy"
-docker compose -f docker-compose.prod.yml logs --tail 50 backend
-curl http://localhost:3050/api/health                         # {"status": "ok"}
-```
-
-Then open `http://<server-ip>:3050` and log in as `admin@plms.edu`.
-
-**Immediately change the admin password** (Settings → Change password).
-
-### C7. Lock down the database port
-
-`docker-compose.prod.yml` publishes PostgreSQL on port `5432` to the internet.
-Unless you need remote database access, block it in the firewall:
-
-```bash
-sudo ufw allow OpenSSH
-sudo ufw allow 3050/tcp
-sudo ufw enable
-```
-
-> Docker-published ports can bypass `ufw`. The reliable fix is to remove the
-> `ports: - "5432:5432"` lines from the `db` service in `docker-compose.prod.yml`.
-
-### C8. (Recommended) HTTPS with a domain
-
-Running over plain HTTP sends passwords unencrypted. When you have a domain:
-
-1. Point the domain's DNS `A` record at the server IP.
-2. Put a TLS reverse proxy in front of port 3050 (for example Caddy:
-   `your.domain { reverse_proxy localhost:3050 }` gives automatic Let's Encrypt
-   certificates).
-3. Update `backend/.env.prod`:
-   ```env
-   ALLOWED_HOSTS=your.domain,backend
-   ALLOWED_ORIGINS=https://your.domain
-   CSRF_TRUSTED_ORIGINS=https://your.domain
-   FRONTEND_URL=https://your.domain
-   COOKIE_SECURE=True
-   ```
-4. Apply: `docker compose -f docker-compose.prod.yml --env-file backend/.env.prod up -d`
 
 ---
 
 ## Part D — Operations
 
-All server commands are run from the `PLMS` directory. Shortcut:
-
-```bash
-alias plms='docker compose -f docker-compose.prod.yml --env-file backend/.env.prod'
-```
+Run from the `PLMS` folder on the server.
 
 ### Deploy an update
 
 ```bash
 git pull
-plms up -d --build
+docker compose up -d --build
 ```
 
-Migrations run automatically when the backend starts.
+Database migrations run automatically on backend start.
 
 ### Logs
 
 ```bash
-plms logs -f backend
-plms logs -f nginx
+docker compose logs -f backend
+docker compose logs -f frontend
 ```
 
 ### Restart / stop
 
 ```bash
-plms restart backend
-plms down            # stop everything; data volumes are kept
+docker compose restart backend
+docker compose down          # data volumes are kept
 ```
 
 ### Back up the database
 
 ```bash
 mkdir -p ~/backups
-docker exec plms-db-prod pg_dump -U plms plms | gzip > ~/backups/plms-$(date +%F).sql.gz
+docker exec plms-db pg_dump -U plms plms | gzip > ~/backups/plms-$(date +%F).sql.gz
 ```
 
-Daily backup at 02:00 (`crontab -e`):
+Daily at 02:00 (`crontab -e`):
 
 ```cron
-0 2 * * * docker exec plms-db-prod pg_dump -U plms plms | gzip > $HOME/backups/plms-$(date +\%F).sql.gz
+0 2 * * * docker exec plms-db pg_dump -U plms plms | gzip > $HOME/backups/plms-$(date +\%F).sql.gz
 ```
 
-### Restore a backup
+### Restore
 
-⚠️ This overwrites the current data.
+⚠️ Overwrites current data.
 
 ```bash
-gunzip -c ~/backups/plms-YYYY-MM-DD.sql.gz | docker exec -i plms-db-prod psql -U plms plms
+gunzip -c ~/backups/plms-YYYY-MM-DD.sql.gz | docker exec -i plms-db psql -U plms plms
 ```
 
-### Uploaded files
-
-Milestone summary uploads live in the `plms_media_prod` Docker volume. Back it up with:
+### Back up uploaded files
 
 ```bash
-docker run --rm -v plms-prod_plms_media_prod:/data -v ~/backups:/backup alpine \
+docker run --rm -v plms_media:/data -v ~/backups:/backup alpine \
   tar czf /backup/media-$(date +%F).tgz -C /data .
 ```
 
@@ -472,14 +367,16 @@ docker run --rm -v plms-prod_plms_media_prod:/data -v ~/backups:/backup alpine \
 
 ## Part E — Troubleshooting
 
-| Symptom | Likely cause / fix |
+| Symptom | Fix |
 |---|---|
-| Login shows "CSRF verification failed" / 403 | Browser address doesn't match `ALLOWED_ORIGINS` / `CSRF_TRUSTED_ORIGINS`. Locally, use `http://pmls.localtest.me:5173`, not `localhost`. |
-| Logged out after every page refresh | Refresh cookie rejected: over plain HTTP set `COOKIE_SECURE=False`; locally use `pmls.localtest.me`. |
-| Backend container exits: `REDIS_URL must be set` | Add `REDIS_URL=redis://redis:6379/0` to `.env.prod`; make sure the `redis` service is running. |
-| Backend exits: `JWT_SECRET must be set ... at least 32 bytes` | Use a longer `JWT_SECRET` in `.env.prod`. |
-| `Blocked request. This host is not allowed` (Vite) | Open the app via `pmls.localtest.me:5173` or `localhost:5173` only. |
-| `could not translate host name "db"` | Running without Docker: set `DB_HOST=localhost`. |
+| Login fails with "CSRF verification failed" (403) | `CSRF_TRUSTED_ORIGINS` must exactly match the browser address (`https://` + domain). Restart: `docker compose up -d`. |
+| Logged out after every refresh | `COOKIE_SECURE=True` on a plain-HTTP site. Use `False` until HTTPS is set up. |
+| Backend exits: `REDIS_URL must be set` | Run through docker compose (it starts Redis and sets `REDIS_URL`). |
+| Backend exits: `JWT_SECRET must be set ... at least 32 bytes` | Use a longer `JWT_SECRET`. |
+| `DisallowedHost` / 400 Bad Request | Add the domain to `ALLOWED_HOSTS`. |
+| nginx 502 Bad Gateway | Containers not running (`docker compose ps`) or `BACKEND_PORT` / `FRONTEND_PORT` differ from the nginx config. |
+| Everyone hits "Rate limit exceeded" | Set `TRUSTED_PROXIES` to the address in `docker compose logs backend` access lines (normally `172.30.250.1`). |
+| `Pool overlaps with other one on this host` | Change `DOCKER_SUBNET` in `.env` (and `TRUSTED_PROXIES` to its `.1` address). |
+| `Bind for 127.0.0.1:8000 failed: port is already allocated` | Another service uses the port; set `BACKEND_PORT` / `FRONTEND_PORT` and update nginx. |
 | Invite email not received | No `RESEND_API_KEY` → link is in the backend log. With a key, the sender domain must be verified in Resend. |
-| Many users hit "Rate limit exceeded" at login | Behind nginx every request appears to come from the nginx container, so limits are shared. Set `TRUSTED_PROXIES` to the nginx container IP (`docker inspect plms-nginx-prod`) or raise `RATE_LIMIT_LOGIN_IP`. |
-| Port already in use | Another service uses 5432 / 8000 / 5173 / 3050. Stop it or change the left side of the `ports:` mapping. |
+| Switched dev ↔ prod and get "container name already in use" | `docker compose --profile dev --profile prod down`, then `docker compose up -d`. |

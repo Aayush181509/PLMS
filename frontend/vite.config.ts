@@ -5,9 +5,13 @@ import react from '@vitejs/plugin-react'
 export default defineConfig({
   plugins: [react()],
   server: {
-    // The dev stack serves the app on pmls.localtest.me so the frontend and
-    // the API (pmls.localtest.me:8000) are same-site and the CSRF / refresh
-    // cookies work. Vite rejects unknown Host headers by default.
-    allowedHosts: ['pmls.localtest.me', 'localhost'],
+    // The app calls the API at the relative path /api (same origin), so the dev
+    // server forwards it to Django. In docker compose this is http://backend:8000.
+    proxy: {
+      '/api': {
+        target: process.env.API_PROXY_TARGET || 'http://localhost:8000',
+        changeOrigin: false,
+      },
+    },
   },
 })

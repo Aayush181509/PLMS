@@ -5,24 +5,24 @@ Project Lifecycle Management System — a Django REST + React (Vite) full-stack 
 ## Structure
 
 ```
-frontend/   React + TypeScript + Vite frontend (src/, public/, configs)
+frontend/   React + TypeScript + Vite frontend
 backend/    Django REST backend (apps/, config/, manage.py)
-database/   PostgreSQL schema & seed SQL + docker-compose for local dev
+deploy/     Example nginx site config for the server
+docs/       Guides (start with docs/RUNNING_AND_DEPLOYMENT.md)
+seed/       Git-ignored cohort data for `manage.py seed_mentorship`
 scripts/    Operational scripts (GitLab bootstrap, etc.)
 ```
 
 ## Running locally
 
-From `database/` (dev orchestration for db, backend, and frontend):
-
 ```bash
-cd database
-docker compose up
+cp .env.example .env
+docker compose up -d --build
 ```
 
-- PostgreSQL — `localhost:5432`
-- Django API — `localhost:8000`
-- Vite dev server — `localhost:5173`
+Open http://localhost:5173. One `docker-compose.yml` serves both development and
+production (`COMPOSE_PROFILES=dev|prod` in `.env`). Full walkthrough, including
+server deployment behind nginx: **[docs/RUNNING_AND_DEPLOYMENT.md](docs/RUNNING_AND_DEPLOYMENT.md)**.
 
 ## Local GitLab CE (Self-Managed)
 

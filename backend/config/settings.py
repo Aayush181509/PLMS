@@ -12,8 +12,11 @@ from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Load variables from .env into os.environ
+# Load variables from .env into os.environ (real environment variables win).
+# The single config file lives at the repository root; backend/.env is still
+# honoured for older setups.
 load_dotenv(BASE_DIR / ".env")
+load_dotenv(BASE_DIR.parent / ".env")
 
 # ---------------------------------------------------------------------------
 # Core

@@ -1,103 +1,125 @@
+# PLMS — one compose file for development and production.
+#
+# Pick the mode with COMPOSE_PROFILES in .env:
+#   COMPOSE_PROFILES=dev   hot-reload backend (Django runserver) + Vite dev server
+#   COMPOSE_PROFILES=prod  gunicorn backend + built frontend, for a host nginx
+#
+# Then:  docker compose up -d --build
+#
+# Ports are bound to 127.0.0.1 only. In production, the server's own nginx
+# proxies to them (see deploy/nginx-plms.conf.example).
+
+name: plms
+
+x-backend: &backend
+  build: ./backend
+  container_name: plms-backend
+  env_file: .env
+  environment:
+    DB_HOST: db
+    REDIS_URL: redis://redis:6379/0
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  ports:
+    - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+  networks:
+    default:
+      aliases: [backend]
+  restart: unless-stopped
+
 services:
   db:
     image: postgres:16-alpine
-    environment:
-      POSTGRES_DB: plms
-      POSTGRES_USER: plms
-      POSTGRES_PASSWORD: plms
-    ports:
-      - "5432:5432"
-    volumes:
-      - plms_pg_data:/var/lib/postgresql/data
     container_name: plms-db
+    environment:
+      POSTGRES_DB: ${DB_NAME:-plms}
+      POSTGRES_USER: ${DB_USER:-plms}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U plms -d plms"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-plms} -d ${DB_NAME:-plms}"]
       interval: 3s
       timeout: 3s
       retries: 10
-    extra_hosts:
-      - "pmls.localtest.me:host-gateway"
-      - "gitlab.localtest.me:host-gateway"
-    networks:
-      - plms-network
-
-  backend:
-    build: ./backend
-    ports:
-      - "8000:8000"
-    volumes:
-      - ./backend:/app
-      # Git-ignored cohort data for `manage.py seed_mentorship`
-      - ./seed:/seed:ro
-    env_file:
-      - ./backend/.env
-    environment:
-      - OIDC_ISSUER_URL=http://pmls.localtest.me:8000
-      - OIDC_TRUSTED_CLIENTS=gitlab
-      - OIDC_CLIENT_ID=gitlab
-      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
-      - ALLOWED_HOSTS=localhost,127.0.0.1,pmls.localtest.me,gitlab.localtest.me,plms-backend,backend
-      - ALLOWED_ORIGINS=http://pmls.localtest.me:5173,http://localhost:5173
-      - GITLAB_PUBLIC_URL=http://gitlab.localtest.me:8929
-      # Dev runs over plain HTTP; a Secure refresh cookie would be dropped.
-      - COOKIE_SECURE=False
-    depends_on:
-      db:
-        condition: service_healthy
-    container_name: plms-backend
-    extra_hosts:
-      - "pmls.localtest.me:host-gateway"
-      - "gitlab.localtest.me:host-gateway"
-    networks:
-      - plms-network
-
-  frontend:
-    build: ./frontend
-    ports:
-      - "5173:5173"
-    environment:
-      - VITE_API_URL=http://pmls.localtest.me:8000/api
-      - VITE_GITLAB_PUBLIC_URL=http://gitlab.localtest.me:8929
-    volumes:
-      - ./frontend:/app
-      - /app/node_modules
-    depends_on:
-      - backend
-    container_name: plms-frontend
-    extra_hosts:
-      - "pmls.localtest.me:host-gateway"
-      - "gitlab.localtest.me:host-gateway"
-    networks:
-      - plms-network
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
-    profiles: ["redis"]
-    ports:
-      - "6379:6379"
     container_name: plms-redis
-    extra_hosts:
-      - "pmls.localtest.me:host-gateway"
-      - "gitlab.localtest.me:host-gateway"
-    networks:
-      - plms-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
 
-  mailpit:
-    image: axllent/mailpit:latest
-    profiles: ["mailpit"]
-    ports:
-      - "1025:1025"  # SMTP
-      - "8025:8025"  # Web UI
-    container_name: plms-mailpit
+  # ---- production ----------------------------------------------------------
+
+  backend:
+    <<: *backend
+    profiles: [prod]
     environment:
-      MP_SMTP_AUTH_ACCEPT_ANY: "1"
-      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
-    networks:
-      - plms-network
+      DB_HOST: db
+      REDIS_URL: redis://redis:6379/0
+      APP_ENV: prod
+    volumes:
+      - media:/app/media
+
+  frontend:
+    profiles: [prod]
+    build:
+      context: ./frontend
+      target: prod
+      args:
+        VITE_API_URL: /api
+    container_name: plms-frontend
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+    restart: unless-stopped
+
+  # ---- development ---------------------------------------------------------
+
+  backend-dev:
+    <<: *backend
+    profiles: [dev]
+    environment:
+      DB_HOST: db
+      REDIS_URL: redis://redis:6379/0
+      APP_ENV: dev
+    volumes:
+      - ./backend:/app       # live code reload
+      - media:/app/media
+      - ./seed:/seed:ro      # git-ignored cohort data for `manage.py seed_mentorship`
+
+  frontend-dev:
+    profiles: [dev]
+    build:
+      context: ./frontend
+      target: dev
+    container_name: plms-frontend
+    environment:
+      VITE_API_URL: /api
+      API_PROXY_TARGET: http://backend:8000
+    volumes:
+      - ./frontend:/app       # live code reload
+      - /app/node_modules     # keep the image's node_modules
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
+    depends_on:
+      - backend-dev
 
 networks:
-  plms-network:
-    name: plms-network
+  default:
+    ipam:
+      config:
+        # Fixed subnet so the host-nginx hop has a known address (172.30.250.1)
+        # for TRUSTED_PROXIES. Change it if it clashes with another network.
+        - subnet: ${DOCKER_SUBNET:-172.30.250.0/24}
 
 volumes:
-  plms_pg_data:
+  pgdata:
+  media:
