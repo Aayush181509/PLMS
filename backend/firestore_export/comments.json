@@ -1,0 +1,44 @@
+[
+  {
+    "_id": "HNx6khvvAqsXvScs8n8U",
+    "message": "ft",
+    "project_id": "proj_1785128156716",
+    "comment_id": "HNx6khvvAqsXvScs8n8U",
+    "timestamp": "2026-07-27T05:10:30.734Z",
+    "author": "Super Admin"
+  },
+  {
+    "_id": "Vi2b8jmdl1kci3JLwQWs",
+    "message": "Task not completed on time",
+    "project_id": "proj_1779628633069",
+    "comment_id": "Vi2b8jmdl1kci3JLwQWs",
+    "author": "Prof. Alan Turing",
+    "timestamp": "2026-05-28T15:53:20.830Z"
+  },
+  {
+    "_id": "c1",
+    "message": "Setup Gazebo drone models and verified sensors are emitting laser scans successfully.",
+    "project_id": "proj_drone_nav",
+    "comment_id": "c1",
+    "timestamp": "2026-07-20T04:42:15.756Z",
+    "id": "c1",
+    "author": "Alex Johnson"
+  },
+  {
+    "_id": "c2",
+    "comment_id": "c2",
+    "project_id": "proj_drone_nav",
+    "message": "Excellent, visual feedback is crucial. Make sure you use depth sensors as well as standard lidar.",
+    "author": "Dr. Sarah Smith",
+    "id": "c2",
+    "timestamp": "2026-07-21T04:42:15.756Z"
+  },
+  {
+    "_id": "m9shWEi6uOZc4JtpIaff",
+    "message": "Project Initiated",
+    "comment_id": "m9shWEi6uOZc4JtpIaff",
+    "project_id": "proj_1779628633069",
+    "timestamp": "2026-05-24T16:34:13.757Z",
+    "author": "Prof. Alan Turing"
+  }
+]

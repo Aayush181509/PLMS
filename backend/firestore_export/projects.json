@@ -1,0 +1,293 @@
+[
+  {
+    "_id": "proj_1779628633069",
+    "title": "Procurement Management",
+    "mentors": [
+      {
+        "name": "Dr. Sarah Smith",
+        "expertise": "Senior Supervisor",
+        "email": "mentor@plms.edu",
+        "mentor_id": "mentor@plms.edu",
+        "department": "Engineering"
+      },
+      {
+        "mentor_id": "manozpandey422@gmail.com",
+        "department": "Engineering",
+        "email": "manozpandey422@gmail.com",
+        "expertise": "Senior Supervisor",
+        "name": "Manoj Pandey"
+      }
+    ],
+    "end_date": "2026-07-18",
+    "owner_manager": "faculty@plms.edu",
+    "progress": 0,
+    "created_at": "2026-05-24T13:17:13.069Z",
+    "dueDate": "2026-07-18",
+    "project_name": "Procurement Management",
+    "classroomId": "3kGwr7KB02Dtr6SRvU5c",
+    "status": "In Progress",
+    "team_members": [
+      {
+        "role": "Developer",
+        "email": "student@plms.edu",
+        "full_name": "Alex Johnson",
+        "user_id": "student@plms.edu",
+        "joined_date": "2026-05-24",
+        "department": "General"
+      },
+      {
+        "user_id": "chris.wong@plms.edu",
+        "full_name": "Chris Wong",
+        "department": "General",
+        "joined_date": "2026-05-24",
+        "email": "chris.wong@plms.edu",
+        "role": "Designer"
+      },
+      {
+        "role": "Contributor",
+        "email": "emily.davis@plms.edu",
+        "full_name": "Emily Davis",
+        "user_id": "emily.davis@plms.edu",
+        "joined_date": "2026-05-24",
+        "department": "General"
+      }
+    ],
+    "start_date": "2026-05-17",
+    "project_id": "proj_1779628633069",
+    "description": "Procurement tracking and monitoring",
+    "updated_at": "2026-05-28T16:13:02.039Z",
+    "orgId": "org-acme"
+  },
+  {
+    "_id": "proj_1779984474324",
+    "progress": 0,
+    "created_at": "2026-05-28T16:07:54.324Z",
+    "end_date": "2026-05-28",
+    "title": "Text CFO",
+    "mentors": [
+      {
+        "name": "Dr. Sarah Smith",
+        "expertise": "Senior Supervisor",
+        "mentor_id": "mentor@plms.edu",
+        "department": "Engineering",
+        "email": "mentor@plms.edu"
+      }
+    ],
+    "project_name": "Text CFO",
+    "team_members": [
+      {
+        "role": "Designer",
+        "email": "apurva@plms.edu",
+        "department": "General",
+        "joined_date": "2026-05-28",
+        "user_id": "apurva@plms.edu",
+        "full_name": "Apurva Nepal"
+      }
+    ],
+    "project_id": "proj_1779984474324",
+    "start_date": "2026-05-28",
+    "description": "kldnaklbndas nkak lknblka ",
+    "status": "Draft",
+    "classroomId": "oLbMH8H9xN2arr36EGut",
+    "updated_at": "2026-05-28T16:09:45.940Z",
+    "orgId": "org-acme"
+  },
+  {
+    "_id": "proj_1779984720607",
+    "classroomId": null,
+    "team_members": [],
+    "project_id": "proj_1779984720607",
+    "start_date": "2026-05-24",
+    "description": "dsdwjh",
+    "status": "In Progress",
+    "updated_at": "2026-05-28T16:12:15.940Z",
+    "orgId": "org-acme",
+    "title": "Braille",
+    "mentors": [],
+    "progress": 0,
+    "created_at": "2026-05-28T16:12:00.607Z",
+    "owner_manager": "faculty@plms.edu",
+    "end_date": "2026-05-30",
+    "project_name": "Braille",
+    "dueDate": "2026-05-30"
+  },
+  {
+    "_id": "proj_1785128156716",
+    "project_name": "final project",
+    "mentors": [
+      {
+        "assigned_date": "2026-07-27",
+        "expertise": "General",
+        "name": "Manoj Pandey",
+        "mentor_id": "manozpandey422@gmail.com",
+        "email": "manozpandey422@gmail.com"
+      }
+    ],
+    "title": "final project",
+    "created_at": "2026-07-27T04:55:56.715Z",
+    "progress": 0,
+    "end_date": "2026-07-27",
+    "orgId": "",
+    "updated_at": "2026-07-27T05:04:49.028Z",
+    "classroomId": "esgOnLoFPia1qSLJsd88",
+    "description": "Description:\nDevelop and submit a complete course project that demonstrates the knowledge and skills learned throughout the course. The project should include planning, implementation, testing, documentation, and a final presentation or report (if required). Submit all source code, documentation, and any supporting files before the deadline.",
+    "start_date": "2026-07-27",
+    "project_id": "proj_1785128156716",
+    "team_members": [
+      {
+        "role": "Developer",
+        "joined_date": "2026-07-27",
+        "department": "",
+        "full_name": "sangam Mishra",
+        "user_id": "astonsangam@gmail.com",
+        "email": "astonsangam@gmail.com"
+      }
+    ],
+    "status": "Draft"
+  },
+  {
+    "_id": "proj_1785128706545",
+    "progress": 0,
+    "created_at": "2026-07-27T05:05:06.545Z",
+    "end_date": "2026-07-27",
+    "title": "ppt",
+    "mentors": [
+      {
+        "email": "mentor@plms.edu",
+        "mentor_id": "mentor@plms.edu",
+        "name": "Dr. Sarah Smith",
+        "expertise": "General",
+        "assigned_date": "2026-07-27"
+      }
+    ],
+    "project_name": "ppt",
+    "team_members": [
+      {
+        "email": "astonsangam@gmail.com",
+        "user_id": "astonsangam@gmail.com",
+        "full_name": "sangam Mishra",
+        "joined_date": "2026-07-27",
+        "department": "",
+        "role": "Developer"
+      }
+    ],
+    "project_id": "proj_1785128706545",
+    "start_date": "2026-07-27",
+    "description": "thsi test",
+    "status": "Draft",
+    "classroomId": "esgOnLoFPia1qSLJsd88",
+    "updated_at": "2026-07-27T05:05:19.072Z",
+    "orgId": ""
+  },
+  {
+    "_id": "proj_1785131836578",
+    "project_name": "Python Final Project",
+    "dueDate": "2026-07-31",
+    "progress": 0,
+    "created_at": "2026-07-27T05:57:16.578Z",
+    "end_date": "2026-07-31",
+    "title": "Python Final Project",
+    "mentors": [
+      {
+        "email": "faculty@plms.edu",
+        "mentor_id": "faculty@plms.edu",
+        "expertise": "General",
+        "name": "Prof. Alan Turing",
+        "assigned_date": "2026-07-27"
+      },
+      {
+        "assigned_date": "2026-07-27",
+        "name": "Prof. Robert Miller",
+        "expertise": "General",
+        "mentor_id": "robert.miller@plms.edu",
+        "email": "robert.miller@plms.edu"
+      }
+    ],
+    "updated_at": "2026-07-27T07:30:16.771Z",
+    "orgId": "",
+    "team_members": [
+      {
+        "role": "Developer",
+        "joined_date": "2026-07-27",
+        "department": "",
+        "full_name": "sangam Mishra",
+        "user_id": "astonsangam@gmail.com",
+        "email": "astonsangam@gmail.com"
+      },
+      {
+        "full_name": "Apurva Nepal",
+        "user_id": "apurva@plms.edu",
+        "department": "",
+        "joined_date": "2026-07-27",
+        "email": "apurva@plms.edu",
+        "role": "Developer"
+      }
+    ],
+    "start_date": "2026-07-27",
+    "description": "Develop a Python application that demonstrates the concepts learned throughout the course, including variables, functions, object-oriented programming, file handling, exception handling, and modules. The project should be well-documented, tested, and submitted with the complete source code.",
+    "project_id": "proj_1785131836578",
+    "status": "In Progress",
+    "classroomId": "liw4PlIo3H4Xe7VSvtqI"
+  },
+  {
+    "_id": "proj_drone_nav",
+    "mentors": [
+      {
+        "expertise": "Computer Vision & ROS",
+        "name": "Dr. Sarah Smith",
+        "designation": "Associate Professor",
+        "department": "Robotics",
+        "mentor_id": "mentor@plms.edu",
+        "email": "mentor@plms.edu"
+      },
+      {
+        "expertise": "Guidance & Controls",
+        "name": "Prof. Robert Miller",
+        "email": "robert.miller@plms.edu",
+        "designation": "Full Professor",
+        "mentor_id": "robert.miller@plms.edu",
+        "department": "Aeronautics"
+      }
+    ],
+    "title": "Autonomous Drone Navigation System",
+    "owner_manager": "acme@plms.edu",
+    "end_date": "2026-12-15",
+    "progress": 45,
+    "created_at": "2026-07-22T04:42:14.054Z",
+    "dueDate": "2026-12-15",
+    "project_name": "Autonomous Drone Navigation System",
+    "status": "In Progress",
+    "team_members": [
+      {
+        "user_id": "student@plms.edu",
+        "full_name": "Alex Johnson",
+        "joined_date": "2026-05-01",
+        "department": "Robotics",
+        "email": "student@plms.edu",
+        "role": "Developer"
+      },
+      {
+        "full_name": "Emily Davis",
+        "user_id": "emily.davis@plms.edu",
+        "joined_date": "2026-05-02",
+        "department": "Cognitive Science",
+        "email": "emily.davis@plms.edu",
+        "role": "Designer"
+      },
+      {
+        "role": "QA",
+        "joined_date": "2026-05-05",
+        "department": "Computer Science",
+        "full_name": "Chris Wong",
+        "user_id": "chris.wong@plms.edu",
+        "email": "chris.wong@plms.edu"
+      }
+    ],
+    "project_id": "proj_drone_nav",
+    "description": "An AI-powered simulation and hardware framework allowing autonomous drone indoor navigation using visual SLAM and deep learning path estimation.",
+    "start_date": "2026-05-01",
+    "updated_at": "2026-07-22T04:42:14.054Z",
+    "id": "proj_drone_nav",
+    "orgId": "org-acme"
+  }
+]

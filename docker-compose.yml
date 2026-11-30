@@ -1,0 +1,99 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: plms
+      POSTGRES_USER: plms
+      POSTGRES_PASSWORD: plms
+    ports:
+      - "5432:5432"
+    volumes:
+      - plms_pg_data:/var/lib/postgresql/data
+    container_name: plms-db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plms -d plms"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+    extra_hosts:
+      - "pmls.localtest.me:host-gateway"
+      - "gitlab.localtest.me:host-gateway"
+    networks:
+      - plms-network
+
+  backend:
+    build: ./backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./backend:/app
+    env_file:
+      - ./backend/.env
+    environment:
+      - OIDC_ISSUER_URL=http://pmls.localtest.me:8000
+      - OIDC_TRUSTED_CLIENTS=gitlab
+      - OIDC_CLIENT_ID=gitlab
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
+      - ALLOWED_HOSTS=localhost,127.0.0.1,pmls.localtest.me,gitlab.localtest.me,plms-backend,backend
+      - ALLOWED_ORIGINS=http://pmls.localtest.me:5173,http://localhost:5173
+      - GITLAB_PUBLIC_URL=http://gitlab.localtest.me:8929
+    depends_on:
+      db:
+        condition: service_healthy
+    container_name: plms-backend
+    extra_hosts:
+      - "pmls.localtest.me:host-gateway"
+      - "gitlab.localtest.me:host-gateway"
+    networks:
+      - plms-network
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:5173"
+    environment:
+      - VITE_API_URL=http://pmls.localtest.me:8000/api
+      - VITE_GITLAB_PUBLIC_URL=http://gitlab.localtest.me:8929
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    depends_on:
+      - backend
+    container_name: plms-frontend
+    extra_hosts:
+      - "pmls.localtest.me:host-gateway"
+      - "gitlab.localtest.me:host-gateway"
+    networks:
+      - plms-network
+
+  redis:
+    image: redis:7-alpine
+    profiles: ["redis"]
+    ports:
+      - "6379:6379"
+    container_name: plms-redis
+    extra_hosts:
+      - "pmls.localtest.me:host-gateway"
+      - "gitlab.localtest.me:host-gateway"
+    networks:
+      - plms-network
+
+  mailpit:
+    image: axllent/mailpit:latest
+    profiles: ["mailpit"]
+    ports:
+      - "1025:1025"  # SMTP
+      - "8025:8025"  # Web UI
+    container_name: plms-mailpit
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "1"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "1"
+    networks:
+      - plms-network
+
+networks:
+  plms-network:
+    name: plms-network
+
+volumes:
+  plms_pg_data:

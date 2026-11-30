@@ -1,0 +1,47 @@
+[
+  {
+    "_id": "tmpl1",
+    "phases": [
+      "Dataset Collection",
+      "Model Training",
+      "API Integration",
+      "UI Development"
+    ],
+    "description": "Template for Machine Learning projects.",
+    "title": "Standard AI Project",
+    "milestones": [
+      {
+        "title": "Dataset Collection",
+        "description": "",
+        "durationDays": 14
+      },
+      {
+        "title": "Model Training",
+        "durationDays": 14,
+        "description": ""
+      },
+      {
+        "title": "API Integration",
+        "description": "",
+        "durationDays": 14
+      },
+      {
+        "title": "UI Development",
+        "description": "",
+        "durationDays": 14
+      }
+    ]
+  },
+  {
+    "_id": "tmpl2",
+    "title": "Web App Development",
+    "phases": [
+      "Requirements",
+      "Design",
+      "Frontend",
+      "Backend",
+      "Deployment"
+    ],
+    "description": "Standard full-stack web application lifecycle."
+  }
+]

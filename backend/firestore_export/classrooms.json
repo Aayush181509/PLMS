@@ -1,0 +1,127 @@
+[
+  {
+    "_id": "3kGwr7KB02Dtr6SRvU5c",
+    "orgId": "org-acme",
+    "students": [],
+    "name": "Project Mentorship ",
+    "status": "Active",
+    "created_at": "2026-05-24T13:16:14.420Z",
+    "description": "Technology new product design and development through design thinking.",
+    "facultyId": "faculty@plms.edu"
+  },
+  {
+    "_id": "class_cs101",
+    "created_at": "2026-07-22T04:42:14.236Z",
+    "description": "Introductory course to computer science and team projects.",
+    "facultyId": "faculty@plms.edu",
+    "status": "Active",
+    "orgId": "org-acme",
+    "students": [
+      {
+        "user_id": "student@plms.edu",
+        "name": "Alex Johnson",
+        "email": "student@plms.edu"
+      },
+      {
+        "user_id": "emily.davis@plms.edu",
+        "name": "Emily Davis",
+        "email": "emily.davis@plms.edu"
+      },
+      {
+        "user_id": "chris.wong@plms.edu",
+        "email": "chris.wong@plms.edu",
+        "name": "Chris Wong"
+      }
+    ],
+    "id": "class_cs101",
+    "name": "Computer Science 101 - Fundamentals"
+  },
+  {
+    "_id": "esgOnLoFPia1qSLJsd88",
+    "status": "Active",
+    "facultyId": "prabhat@plms.edu",
+    "created_at": "2026-07-24T07:18:21.631Z",
+    "description": "This classroom is designed for learning the fundamentals of C++ programming. Students will study variables, data types, operators, control structures, functions, arrays, pointers, object-oriented programming (OOP), file handling, and the Standard Template Library (STL). Practical coding exercises and projects will help students develop problem-solving and programming skills",
+    "name": "C++",
+    "orgId": "",
+    "students": [
+      {
+        "user_id": "astonsangam@gmail.com",
+        "name": "sangam Mishra",
+        "email": "astonsangam@gmail.com"
+      }
+    ]
+  },
+  {
+    "_id": "liw4PlIo3H4Xe7VSvtqI",
+    "name": "Python",
+    "orgId": "",
+    "students": [
+      {
+        "user_id": "apurva@plms.edu",
+        "email": "apurva@plms.edu",
+        "name": "Apurva Nepal"
+      },
+      {
+        "email": "astonsangam@gmail.com",
+        "name": "sangam Mishra",
+        "user_id": "astonsangam@gmail.com"
+      },
+      {
+        "name": "Chris Wong",
+        "email": "chris.wong@plms.edu",
+        "user_id": "chris.wong@plms.edu"
+      },
+      {
+        "email": "emily.davis@plms.edu",
+        "name": "Emily Davis",
+        "user_id": "emily.davis@plms.edu"
+      },
+      {
+        "user_id": "student@plms.edu",
+        "name": "Alex Johnson",
+        "email": "student@plms.edu"
+      }
+    ],
+    "facultyId": "faculty@plms.edu",
+    "description": "Learn Python programming from the basics to advanced concepts, including variables, data types, control structures, functions, object-oriented programming, file handling, modules, exception handling, and real-world project development.",
+    "created_at": "2026-07-27T05:53:32.936Z",
+    "status": "Active"
+  },
+  {
+    "_id": "oLbMH8H9xN2arr36EGut",
+    "orgId": "org-acme",
+    "students": [
+      {
+        "email": "apurva@plms.edu",
+        "name": "Apurva Nepal",
+        "user_id": "apurva@plms.edu"
+      },
+      {
+        "user_id": "astonsangam@gmail.com",
+        "name": "sangam Mishra",
+        "email": "astonsangam@gmail.com"
+      },
+      {
+        "user_id": "chris.wong@plms.edu",
+        "email": "chris.wong@plms.edu",
+        "name": "Chris Wong"
+      },
+      {
+        "name": "Emily Davis",
+        "email": "emily.davis@plms.edu",
+        "user_id": "emily.davis@plms.edu"
+      },
+      {
+        "user_id": "student@plms.edu",
+        "email": "student@plms.edu",
+        "name": "Alex Johnson"
+      }
+    ],
+    "name": "Tech Capstone ",
+    "created_at": "2026-05-28T16:07:18.857Z",
+    "description": "Capstone final project",
+    "facultyId": "faculty@plms.edu",
+    "status": "Active"
+  }
+]

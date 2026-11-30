@@ -1,0 +1,12 @@
+django>=5.1,<6.0
+django-ninja>=1.4
+django-cors-headers>=4.4
+psycopg[binary]>=3.2
+pyjwt>=2.10
+python-dotenv>=1.0
+pydantic>=2.0
+resend>=2.0
+gunicorn>=23.0
+requests>=2.32
+redis>=5.0
+cryptography>=42.0

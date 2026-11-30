@@ -1,0 +1,34 @@
+[
+  {
+    "_id": "JlbE8d9PGkev1t7Z3nwd",
+    "title": "Weekly Meeeting",
+    "date": "2026-05-26T09:50",
+    "link": "",
+    "status": "Completed",
+    "minutes": "test",
+    "orgId": "org-acme",
+    "nextSteps": "test",
+    "attendees": [
+      "Acme University"
+    ],
+    "projectId": "proj_1779628633069"
+  },
+  {
+    "_id": "m1",
+    "title": "Sprint 1 Review",
+    "date": "2026-05-10",
+    "minutes": "Discussed dataset quality. Mentor suggested using image augmentation.",
+    "orgId": "org-acme",
+    "projectId": "p1",
+    "nextSteps": "Apply rotation and brightness augmentation to dataset."
+  },
+  {
+    "_id": "m2",
+    "projectId": "p1",
+    "nextSteps": "Draft API specification and share on Discord.",
+    "title": "Architecture Planning",
+    "date": "2026-05-24",
+    "orgId": "org-acme",
+    "minutes": "Reviewed the React UI wireframes. Agreed to use Vite for faster builds."
+  }
+]

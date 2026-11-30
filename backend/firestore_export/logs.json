@@ -1,0 +1,32 @@
+[
+  {
+    "_id": "l1",
+    "author": "Alex Johnson",
+    "orgId": "org-acme",
+    "weekNumber": 4,
+    "date": "2026-05-15",
+    "projectId": "p1",
+    "content": "Completed the CNN model training dataset collection. Running preliminary training on 10 epochs.",
+    "status": "approved"
+  },
+  {
+    "_id": "l2",
+    "weekNumber": 3,
+    "date": "2026-05-08",
+    "orgId": "org-acme",
+    "author": "Alex Johnson",
+    "status": "approved",
+    "projectId": "p1",
+    "content": "Scraped 5000 face images from open source datasets. Cleaned and normalized the data."
+  },
+  {
+    "_id": "l3",
+    "weekNumber": 5,
+    "date": "2026-05-22",
+    "author": "Alex Johnson",
+    "orgId": "org-acme",
+    "projectId": "p1",
+    "content": "Waiting on access to the university GPU cluster to run the full training batch.",
+    "status": "pending"
+  }
+]

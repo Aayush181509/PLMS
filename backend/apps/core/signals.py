@@ -1,0 +1,148 @@
+"""
+Django signals for automatically recalculating progress fields.
+
+When a Task's status changes:
+  1. The parent Milestone's completion_percentage is recalculated.
+  2. The parent Project's progress is recalculated (weighted across all milestones).
+
+Also handles cascade when tasks are added/removed from a milestone.
+
+Additionally handles GitLab membership synchronization when project members/mentors
+change or when repo_frozen/repo_access changes.
+"""
+
+import logging
+
+from django.db.models.signals import post_delete, post_save, pre_save
+from django.dispatch import receiver
+
+from .models import Task, Milestone, Project, MilestoneSummary, ProjectMember, ProjectMentor
+
+logger = logging.getLogger(__name__)
+
+
+def _recalculate_milestone(milestone: Milestone) -> None:
+    """Recalculate completion_percentage for a single milestone from its tasks."""
+    total = milestone.tasks.count()
+    if total == 0:
+        percentage = 0
+    else:
+        completed = milestone.tasks.filter(status="Completed").count()
+        percentage = round((completed / total) * 100)
+
+    if milestone.completion_percentage != percentage:
+        Milestone.objects.filter(pk=milestone.pk).update(
+            completion_percentage=percentage
+        )
+        milestone.completion_percentage = percentage
+
+
+def _recalculate_project_progress(project: Project) -> None:
+    """Recalculate project.progress as the average of its milestones.
+
+    If a project has no milestones, fall back to task-level calculation.
+    """
+    milestones = list(project.milestones.all())
+
+    if milestones:
+        total_pct = sum(m.completion_percentage for m in milestones)
+        progress = round(total_pct / len(milestones))
+    else:
+        total = project.tasks.count()
+        if total == 0:
+            progress = 0
+        else:
+            completed = project.tasks.filter(status="Completed").count()
+            progress = round((completed / total) * 100)
+
+    if project.progress != progress:
+        Project.objects.filter(pk=project.pk).update(progress=progress)
+        project.progress = progress
+
+
+def _cascade_from_task(task: Task) -> None:
+    """Recalculate milestone and project progress after a task change."""
+    if task.milestone_id:
+        _recalculate_milestone(task.milestone)
+    _recalculate_project_progress(task.project)
+
+
+def _sync_gitlab_members(project: Project) -> None:
+    """Sync GitLab project memberships with PLMS project members/mentors."""
+    if not project.gitlab_project_id:
+        return
+    try:
+        from apps.core.repo_service import sync_members
+        sync_members(project)
+    except Exception:
+        logger.exception("Failed to sync GitLab members for project %s", project.id)
+
+
+# ---------------------------------------------------------------------------
+# Receivers
+# ---------------------------------------------------------------------------
+
+@receiver(post_save, sender=Task)
+def task_post_save(sender, instance, **kwargs):
+    """When a task is saved, recalculate upstream progress."""
+    _cascade_from_task(instance)
+
+
+@receiver(post_save, sender=Milestone)
+def milestone_post_save(sender, instance, **kwargs):
+    """When a milestone is saved, recalculate project."""
+    _recalculate_project_progress(instance.project)
+
+
+@receiver(post_delete, sender=MilestoneSummary)
+def milestone_summary_post_delete(sender, instance, **kwargs):
+    """When a summary row is deleted, remove its file from storage."""
+    try:
+        if instance.file:
+            instance.file.delete(save=False)
+    except Exception:
+        logger.exception("Failed to remove summary file for %s", instance.pk)
+
+
+@receiver(post_save, sender=ProjectMember)
+def project_member_post_save(sender, instance, **kwargs):
+    """Sync GitLab membership when a project member is added/updated."""
+    _sync_gitlab_members(instance.project)
+
+
+@receiver(post_delete, sender=ProjectMember)
+def project_member_post_delete(sender, instance, **kwargs):
+    """Sync GitLab membership when a project member is removed."""
+    _sync_gitlab_members(instance.project)
+
+
+@receiver(post_save, sender=ProjectMentor)
+def project_mentor_post_save(sender, instance, **kwargs):
+    """Sync GitLab membership when a project mentor is added/updated."""
+    _sync_gitlab_members(instance.project)
+
+
+@receiver(post_delete, sender=ProjectMentor)
+def project_mentor_post_delete(sender, instance, **kwargs):
+    """Sync GitLab membership when a project mentor is removed."""
+    _sync_gitlab_members(instance.project)
+
+
+@receiver(pre_save, sender=Project)
+def project_pre_save(sender, instance, **kwargs):
+    """Track repo_frozen changes to sync GitLab memberships."""
+    if instance.pk:
+        try:
+            old = Project.objects.get(pk=instance.pk)
+            instance._repo_frozen_changed = old.repo_frozen != instance.repo_frozen
+        except Project.DoesNotExist:
+            instance._repo_frozen_changed = False
+    else:
+        instance._repo_frozen_changed = False
+
+
+@receiver(post_save, sender=Project)
+def project_post_save(sender, instance, **kwargs):
+    """Sync GitLab membership when repo_frozen changes."""
+    if getattr(instance, "_repo_frozen_changed", False):
+        _sync_gitlab_members(instance)

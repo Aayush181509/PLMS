@@ -1,0 +1,51 @@
+name: plms-prod
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - plms_pg_data_prod:/var/lib/postgresql/data
+    container_name: plms-db-prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER} -d ${DB_NAME}"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.prod
+    env_file:
+      - ./backend/.env.prod
+    volumes:
+      - plms_media_prod:/app/media
+    depends_on:
+      db:
+        condition: service_healthy
+    container_name: plms-backend-prod
+    restart: unless-stopped
+
+  nginx:
+    build:
+      context: .
+      dockerfile: nginx/Dockerfile
+      args:
+        VITE_API_URL: /api
+    depends_on:
+      - backend
+    ports:
+      - "3050:80"
+    container_name: plms-nginx-prod
+    restart: unless-stopped
+
+volumes:
+  plms_pg_data_prod:
+  plms_media_prod:

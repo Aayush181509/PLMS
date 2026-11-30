@@ -1,0 +1,7 @@
+venv
+.env
+.env.prod
+env
+media
+
+__pycache__
