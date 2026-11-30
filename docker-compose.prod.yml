@@ -19,6 +19,18 @@ services:
       timeout: 3s
       retries: 10
 
+  # Shared cache for rate limiting / lockout. settings.py refuses to start with
+  # DJANGO_DEBUG=False unless REDIS_URL points at a shared cache.
+  redis:
+    image: redis:7-alpine
+    container_name: plms-redis-prod
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   backend:
     build:
       context: ./backend
@@ -29,6 +41,8 @@ services:
       - plms_media_prod:/app/media
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     container_name: plms-backend-prod
     restart: unless-stopped
