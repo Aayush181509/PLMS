@@ -4,7 +4,7 @@ A step-by-step walkthrough from `git clone` to a running deployment.
 
 - **Part A** — run on your own machine with Docker (recommended)
 - **Part B** — run on your machine without Docker (optional)
-- **Part C** — deploy to a server behind the server's existing nginx
+- **Part C** — deploy to the server (http://103.235.196.92) behind its nginx
 - **Part D** — day-to-day operations (updates, backups, logs)
 - **Part E** — troubleshooting
 
@@ -22,7 +22,7 @@ There is **one** `docker-compose.yml` and **one** settings file, `.env`, at the 
 |---|---|---|
 | Backend | Django dev server, live code reload | gunicorn |
 | Frontend | Vite dev server, live reload | built static files (`serve`) |
-| Open in browser | http://localhost:5173 | your domain, via the server's nginx |
+| Open in browser | http://localhost:5173 | http://103.235.196.92 (server nginx) |
 | Containers | `plms-db`, `plms-redis`, `plms-backend`, `plms-frontend` | same names |
 | Data volumes | `plms_pgdata` (database), `plms_media` (uploads) | same |
 
@@ -37,7 +37,7 @@ to the frontend. That keeps login cookies simple — no CORS, no special host na
 dev:   browser ─► localhost:5173 (Vite) ─┬─ /api ─► backend:8000 ─► db, redis
                                          └─ app
 
-prod:  browser ─► server nginx (80/443) ─┬─ /api ─► 127.0.0.1:8000 (backend) ─► db, redis
+prod:  browser ─► 103.235.196.92 nginx (80) ─┬─ /api ─► 127.0.0.1:8000 (backend) ─► db, redis
                                          └─ /    ─► 127.0.0.1:3000 (frontend)
 ```
 
@@ -191,126 +191,172 @@ Only if you cannot use Docker.
 
 ---
 
-## Part C — Deploy to a server (behind the server's nginx)
+## Part C — Deploy to the server (http://103.235.196.92)
 
-The server's own nginx stays in charge of ports 80/443 and TLS. PLMS runs in
-Docker and listens on `127.0.0.1:8000` (API) and `127.0.0.1:3000` (web app);
-nginx forwards to those two ports.
+The server's own nginx keeps port 80. PLMS runs in Docker and listens only on
+`127.0.0.1:8000` (API) and `127.0.0.1:3000` (web app); nginx forwards to them.
+
+```
+browser ─► http://103.235.196.92 (server nginx :80) ─┬─ /api/ ─► 127.0.0.1:8000  plms-backend ─► plms-db, plms-redis
+                                                      └─ /     ─► 127.0.0.1:3000  plms-frontend
+```
 
 ### C1. Requirements
 
-- Linux server with nginx already installed, `sudo` access
-- A domain or sub-domain pointing at the server (e.g. `plms.your-domain.com`)
-- Ports 8000 and 3000 free on the server (or pick others in `.env`)
+- Ubuntu/Debian server at `103.235.196.92` with nginx installed, `sudo` access
+- Ports 8000 and 3000 free on the server — check with
+  `sudo ss -ltnp | grep -E ':(8000|3000)\b'` (if taken, change `BACKEND_PORT` /
+  `FRONTEND_PORT` in `.env` and the two `proxy_pass` lines in the nginx file)
 
 ### C2. Install Docker (skip if present)
 
 ```bash
+ssh <user>@103.235.196.92
 curl -fsSL https://get.docker.com | sudo sh
 sudo usermod -aG docker $USER
-# log out and back in, then:
+exit                                   # log out and back in
+ssh <user>@103.235.196.92
 docker --version && docker compose version
 ```
 
 ### C3. Clone
 
 The repository is private: add the server's SSH key as a **deploy key**
-(GitHub → repo → Settings → Deploy keys), then clone.
+(GitHub → repo → Settings → Deploy keys → Add, read-only), then clone.
 
 ```bash
 ssh-keygen -t ed25519 -C "plms-server"   # Enter for defaults
 cat ~/.ssh/id_ed25519.pub                 # paste into GitHub → Deploy keys
 
-git clone git@github.com:Aayush181509/PLMS.git
-cd PLMS
-# git switch fix/non-gitlab-issues        # only if not merged yet
+git clone git@github.com:Aayush181509/PLMS.git ~/PLMS
+cd ~/PLMS
 ```
 
-### C4. Configure `.env`
+### C4. Put the production `.env` on the server
+
+A ready-made production config for this server lives on the developer machine at
+`deploy/server.env` (git-ignored, contains generated secrets). Copy it **from your
+own machine**:
 
 ```bash
-cp .env.example .env
-chmod 600 .env
-nano .env
+scp deploy/server.env <user>@103.235.196.92:~/PLMS/.env
+ssh <user>@103.235.196.92 'chmod 600 ~/PLMS/.env'
 ```
 
-Set these (example domain `plms.your-domain.com` with HTTPS):
+It already contains:
 
 ```env
 COMPOSE_PROFILES=prod
 DJANGO_DEBUG=False
 BACKEND_PORT=8000
 FRONTEND_PORT=3000
-
-DJANGO_SECRET_KEY=<random>
-JWT_SECRET=<random, at least 32 characters>
-
-FRONTEND_URL=https://plms.your-domain.com
-ALLOWED_HOSTS=plms.your-domain.com,localhost,127.0.0.1,backend
-CSRF_TRUSTED_ORIGINS=https://plms.your-domain.com
-ALLOWED_ORIGINS=https://plms.your-domain.com
-COOKIE_SECURE=True
+FRONTEND_URL=http://103.235.196.92
+ALLOWED_HOSTS=103.235.196.92,localhost,127.0.0.1,backend
+CSRF_TRUSTED_ORIGINS=http://103.235.196.92
+ALLOWED_ORIGINS=http://103.235.196.92
+COOKIE_SECURE=False
 TRUSTED_PROXIES=172.30.250.1
-
-DB_PASSWORD=<strong password>
-SEED_ACCOUNTS_PASSWORD=<initial admin password>
-
-RESEND_API_KEY=<key, or empty>
-DEFAULT_FROM_EMAIL=PLMS <noreply@your-verified-domain>
+# + generated DJANGO_SECRET_KEY, JWT_SECRET, DB_PASSWORD, SEED_ACCOUNTS_PASSWORD
+# + RESEND_API_KEY / DEFAULT_FROM_EMAIL
 ```
 
-Generate random values with `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`.
-
-- Without HTTPS yet, use `http://...` in the three URL settings and `COOKIE_SECURE=False`.
-- `FRONTEND_URL` is used in invite / password-reset email links.
-- `TRUSTED_PROXIES=172.30.250.1` is the address nginx appears from (the fixed
-  docker network gateway), so login rate limits apply per real visitor instead of
-  to everyone at once.
-- Avoid `$` in values — docker compose would treat it as a variable.
-
-### C5. Start
+No `deploy/server.env`? Create `.env` from the template on the server and fill in
+the values above plus your own secrets:
 
 ```bash
-docker compose up -d --build
-docker compose ps
-curl http://127.0.0.1:8000/api/health    # {"status": "ok"}
-curl -I http://127.0.0.1:3000            # HTTP/1.1 200 OK
+cp .env.example .env && chmod 600 .env && nano .env
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"   # for each secret
 ```
 
-### C6. Point nginx at it
+> Keep `DB_PASSWORD` unchanged after the first start — the database is initialised
+> with it. Avoid `$` in any value.
+
+### C5. Moving from the old deployment (only if it is running)
+
+An earlier version ran as the `plms-prod` stack (nginx container on port 3050,
+database volume `plms-prod_plms_pg_data_prod`). Check:
+
+```bash
+docker ps --format '{{.Names}}' | grep -- -prod
+```
+
+If you see `plms-db-prod` etc. and want to keep its data:
+
+```bash
+# 1. dump the old database (it is still running)
+mkdir -p ~/backups
+docker exec plms-db-prod pg_dump -U <old DB_USER> <old DB_NAME> > ~/backups/plms-old.sql
+
+# 2. stop the old stack (data volumes stay on disk)
+docker stop plms-nginx-prod plms-backend-prod plms-db-prod
+docker rm   plms-nginx-prod plms-backend-prod plms-db-prod
+```
+
+Restore the dump after step C6 (see "Restore" in Part D, using `plms-old.sql`).
+Remove the old volumes only once the new site is confirmed working:
+`docker volume rm plms-prod_plms_pg_data_prod plms-prod_plms_media_prod`.
+
+### C6. Start
+
+```bash
+cd ~/PLMS
+docker compose up -d --build
+docker compose ps                         # plms-db, plms-redis, plms-backend, plms-frontend all Up
+curl http://127.0.0.1:8000/api/health     # {"status": "ok"}
+curl -I http://127.0.0.1:3000             # HTTP/1.1 200 OK
+```
+
+### C7. Point nginx at it
 
 ```bash
 sudo cp deploy/nginx-plms.conf.example /etc/nginx/sites-available/plms
-sudo nano /etc/nginx/sites-available/plms      # set server_name
 sudo ln -s /etc/nginx/sites-available/plms /etc/nginx/sites-enabled/plms
+sudo rm -f /etc/nginx/sites-enabled/default    # only if the default site grabs the IP
 sudo nginx -t && sudo systemctl reload nginx
+curl http://103.235.196.92/api/health           # {"status": "ok"}
 ```
 
-HTTPS (Let's Encrypt): `sudo certbot --nginx -d plms.your-domain.com`
+If your nginx uses `/etc/nginx/conf.d/` instead, copy the file there as `plms.conf`.
+If another `server` block already uses `server_name 103.235.196.92` or
+`default_server` on port 80, merge the two `location` blocks into it instead.
 
-The config sends `/api/` to `127.0.0.1:8000` and everything else to
-`127.0.0.1:3000`. If your nginx uses `conf.d/` instead of `sites-available/`, put
-the `server { ... }` block there.
+Firewall (if `ufw` is enabled): `sudo ufw allow 'Nginx HTTP'`. Ports 8000/3000
+need **no** firewall rule — they only listen on 127.0.0.1.
 
-### C7. First login
+### C8. First login
 
-Open `https://plms.your-domain.com`, log in as `admin@plms.edu` with
-`SEED_ACCOUNTS_PASSWORD`, and **change the password immediately**
-(Settings → Change password).
+Open **http://103.235.196.92**, log in as `admin@plms.edu` with the
+`SEED_ACCOUNTS_PASSWORD` from `.env` (`grep SEED_ACCOUNTS_PASSWORD ~/PLMS/.env`),
+then **change the password** (Settings → Change password).
 
-Optional — load the mentorship data on the server:
+Optional — load the Kings College mentorship data:
 
 ```bash
-docker cp "seed/Cohort 6 Coaching Session (Cohort 5).xlsx" plms-backend:/tmp/cohort.xlsx
+# from your machine
+scp "seed/Cohort 6 Coaching Session (Cohort 5).xlsx" <user>@103.235.196.92:/tmp/cohort.xlsx
+# on the server
+docker cp /tmp/cohort.xlsx plms-backend:/tmp/cohort.xlsx
 docker compose exec backend python manage.py seed_mentorship /tmp/cohort.xlsx --password '<strong-password>'
-docker compose exec backend rm /tmp/cohort.xlsx
+docker compose exec backend rm /tmp/cohort.xlsx && rm /tmp/cohort.xlsx
 ```
+
+### C9. Later: domain + HTTPS
+
+Plain HTTP sends passwords unencrypted — move to HTTPS once you have a domain:
+
+1. Point the domain's DNS `A` record at `103.235.196.92`.
+2. In the nginx file set `server_name plms.your-domain.com;`, reload, then
+   `sudo certbot --nginx -d plms.your-domain.com`.
+3. In `.env`: `FRONTEND_URL`, `CSRF_TRUSTED_ORIGINS`, `ALLOWED_ORIGINS` →
+   `https://plms.your-domain.com`; add the domain to `ALLOWED_HOSTS`;
+   `COOKIE_SECURE=True`.
+4. `docker compose up -d`
 
 ---
 
 ## Part D — Operations
 
-Run from the `PLMS` folder on the server.
+Run from `~/PLMS` on the server.
 
 ### Deploy an update
 
@@ -369,11 +415,12 @@ docker run --rm -v plms_media:/data -v ~/backups:/backup alpine \
 
 | Symptom | Fix |
 |---|---|
-| Login fails with "CSRF verification failed" (403) | `CSRF_TRUSTED_ORIGINS` must exactly match the browser address (`https://` + domain). Restart: `docker compose up -d`. |
+| Login fails with "CSRF verification failed" (403) | `CSRF_TRUSTED_ORIGINS` must exactly match the browser address (`http://103.235.196.92`, no trailing slash). Then `docker compose up -d`. |
 | Logged out after every refresh | `COOKIE_SECURE=True` on a plain-HTTP site. Use `False` until HTTPS is set up. |
 | Backend exits: `REDIS_URL must be set` | Run through docker compose (it starts Redis and sets `REDIS_URL`). |
 | Backend exits: `JWT_SECRET must be set ... at least 32 bytes` | Use a longer `JWT_SECRET`. |
-| `DisallowedHost` / 400 Bad Request | Add the domain to `ALLOWED_HOSTS`. |
+| `DisallowedHost` / 400 Bad Request | The address in the browser must be listed in `ALLOWED_HOSTS` (`103.235.196.92`). |
+| Browser shows the nginx welcome page or another site | Another server block answers for the IP — remove `sites-enabled/default` or merge the `location` blocks (C7). |
 | nginx 502 Bad Gateway | Containers not running (`docker compose ps`) or `BACKEND_PORT` / `FRONTEND_PORT` differ from the nginx config. |
 | Everyone hits "Rate limit exceeded" | Set `TRUSTED_PROXIES` to the address in `docker compose logs backend` access lines (normally `172.30.250.1`). |
 | `Pool overlaps with other one on this host` | Change `DOCKER_SUBNET` in `.env` (and `TRUSTED_PROXIES` to its `.1` address). |

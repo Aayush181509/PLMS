@@ -12,3 +12,6 @@ graphify-out/
 
 # Real cohort data used by seed_mentorship — never commit
 seed/
+
+# Real server env files (contain secrets)
+deploy/*.env

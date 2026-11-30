@@ -1,3 +1,5 @@
+> **Superseded (2026-11-30).** This describes the earlier setup (nginx container on port 3050, `docker-compose.prod.yml`). The current setup is a single `docker-compose.yml` behind the server's own nginx — see [docs/RUNNING_AND_DEPLOYMENT.md](../../RUNNING_AND_DEPLOYMENT.md). Kept for history.
+
 # Docker + nginx production deployment — design
 
 Date: 2026-08-11

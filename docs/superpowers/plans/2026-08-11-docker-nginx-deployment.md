@@ -1,3 +1,5 @@
+> **Superseded (2026-11-30).** This describes the earlier setup (nginx container on port 3050, `docker-compose.prod.yml`). The current setup is a single `docker-compose.yml` behind the server's own nginx — see [docs/RUNNING_AND_DEPLOYMENT.md](../../RUNNING_AND_DEPLOYMENT.md). Kept for history.
+
 # Docker + nginx Production Deployment Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.

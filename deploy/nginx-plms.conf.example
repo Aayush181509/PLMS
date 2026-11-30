@@ -1,12 +1,20 @@
-# Example site for the server's own nginx.
-# Copy to /etc/nginx/sites-available/plms, adjust server_name, then:
+# PLMS site for the server's own nginx (http://103.235.196.92).
+# Install:
+#   sudo cp deploy/nginx-plms.conf.example /etc/nginx/sites-available/plms
 #   sudo ln -s /etc/nginx/sites-available/plms /etc/nginx/sites-enabled/plms
 #   sudo nginx -t && sudo systemctl reload nginx
-# For HTTPS:  sudo certbot --nginx -d plms.your-domain.com
+#
+# If another site on this server already answers for the bare IP (e.g. the
+# distro's "default" site), disable it so this block receives the requests:
+#   sudo rm /etc/nginx/sites-enabled/default
+#
+# Later, with a domain: set server_name to the domain, run
+#   sudo certbot --nginx -d plms.your-domain.com
+# and switch the URLs in .env to https:// with COOKIE_SECURE=True.
 
 server {
     listen 80;
-    server_name plms.your-domain.com;
+    server_name 103.235.196.92;
 
     # Milestone summary uploads are up to 10 MB
     client_max_body_size 10m;
