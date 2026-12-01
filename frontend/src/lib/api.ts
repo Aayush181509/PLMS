@@ -448,7 +448,9 @@ export const api = {
     const payload: any = {};
     if (rest.name !== undefined) payload.name = rest.name;
     if (rest.description !== undefined) payload.description = rest.description;
-    if (rest.facultyId !== undefined) payload.faculty_id = rest.facultyId || null;
+    if (rest.facultyId !== undefined) {
+      payload.faculty_id = rest.facultyId === '' ? null : rest.facultyId;
+    }
     if (rest.status !== undefined) payload.status = rest.status;
     if (rest.orgId !== undefined) payload.org_id = rest.orgId;
     if (Object.keys(payload).length > 0) {

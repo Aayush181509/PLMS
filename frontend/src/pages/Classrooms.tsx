@@ -41,6 +41,7 @@ export function Classrooms() {
   const selectedClassroom = classrooms?.find(c => c.id === selectedClassroomId) || null;
   const [assignedFacultyId, setAssignedFacultyId] = useState('');
   const [selectedOrgId, setSelectedOrgId] = useState('');
+  const [formError, setFormError] = useState('');
 
   const { data: orgUsers } = useQuery({
     queryKey: ['users', orgId],
@@ -77,6 +78,10 @@ export function Classrooms() {
       queryClient.invalidateQueries({ queryKey: ['classrooms'] });
       setShowModal(false);
       resetForm();
+    },
+    onError: (err: any) => {
+      const msg = err?.data?.detail || err?.message || 'Failed to create classroom';
+      setFormError(msg);
     }
   });
 
@@ -86,6 +91,10 @@ export function Classrooms() {
       queryClient.invalidateQueries({ queryKey: ['classrooms'] });
       setShowModal(false);
       resetForm();
+    },
+    onError: (err: any) => {
+      const msg = err?.data?.detail || err?.message || 'Failed to update classroom';
+      setFormError(msg);
     }
   });
 
@@ -102,6 +111,7 @@ export function Classrooms() {
     setAssignedFacultyId('');
     setSelectedOrgId('');
     setEditingClassroom(null);
+    setFormError('');
   };
 
   const handleEdit = (c: Classroom) => {
@@ -125,7 +135,12 @@ export function Classrooms() {
     if (editingClassroom) {
       updateMutation.mutate({
         id: editingClassroom.id,
-        data: { name, description, facultyId: assignedFacultyId || undefined }
+        data: {
+          name,
+          description,
+          facultyId: assignedFacultyId,
+          orgId: effectiveOrgId
+        }
       });
     } else {
       if (!effectiveOrgId) return;
@@ -217,6 +232,12 @@ export function Classrooms() {
               <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600 dark:hover:text-white"><X className="w-5 h-5" /></button>
             </div>
             <form onSubmit={handleSubmit} className="space-y-4">
+              {formError && (
+                <div className="text-sm text-red-500 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-3 flex items-center gap-2">
+                  <AlertTriangle className="w-4 h-4 flex-shrink-0" />
+                  <span>{formError}</span>
+                </div>
+              )}
               {isAdmin && (
                 <div>
                   <label className="block text-sm font-medium mb-1 dark:text-slate-200">Organization</label>
