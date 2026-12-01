@@ -25,6 +25,11 @@ import type {
   RepoAccessLevel
 } from '../types';
 
+export function hasPermission(user: UserProfile | null, permission: string): boolean {
+  if (!user) return false;
+  return user.permissions?.includes(permission) ?? false;
+}
+
 export interface RepoTreeItem {
   id: string;
   name: string;
@@ -308,6 +313,7 @@ export const api = {
       orgId: u.orgId || '',
       isVerified: u.isActive,
       isRevoked: u.isRevoked || false,
+      permissions: [],
     }));
   },
 
@@ -324,6 +330,7 @@ export const api = {
         orgId: u.orgId || '',
         isVerified: u.isActive,
         isRevoked: u.isRevoked || false,
+        permissions: [],
       }));
   },
 
@@ -339,6 +346,7 @@ export const api = {
         orgId: u.orgId || '',
         isVerified: u.isActive,
         isRevoked: u.isRevoked || false,
+        permissions: [],
       }));
   },
 
@@ -355,6 +363,7 @@ export const api = {
         orgId: u.orgId || '',
         isVerified: u.isActive,
         isRevoked: u.isRevoked || false,
+        permissions: [],
       };
     } catch {
       return null;
@@ -954,6 +963,36 @@ export const api = {
 
   deleteMeeting: async (meetingId: string) => {
     await request(`/core/meetings/${meetingId}`, { method: 'DELETE' });
+  },
+
+  createMoM: async (
+    meetingId: string,
+    mom: { minutes: string; nextSteps: string; studentNotes: string }
+  ): Promise<Meeting> => {
+    const data = await request<any>(`/core/meetings/${meetingId}/mom`, {
+      method: 'POST',
+      body: JSON.stringify({
+        minutes: mom.minutes || '',
+        next_steps: mom.nextSteps || '',
+        student_notes: mom.studentNotes || '',
+      }),
+    });
+    return mapMeeting(data);
+  },
+
+  updateMoM: async (
+    meetingId: string,
+    mom: { minutes: string; nextSteps: string; studentNotes: string }
+  ): Promise<Meeting> => {
+    const data = await request<any>(`/core/meetings/${meetingId}/mom`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        minutes: mom.minutes || '',
+        next_steps: mom.nextSteps || '',
+        student_notes: mom.studentNotes || '',
+      }),
+    });
+    return mapMeeting(data);
   },
 
   // ===================== NOTIFICATIONS =====================

@@ -13,7 +13,7 @@ export interface UserProfile {
   customId?: string;
   addedDate?: string;
   updatedDate?: string;
-  permissions?: string[];
+  permissions: string[];
   gitlab_user_id?: number;
   gitlab_username?: string;
 }
