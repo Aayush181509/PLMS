@@ -981,6 +981,23 @@ def get_classroom(request, classroom_id: str):
     return _serialize_classroom(c)
 
 
+def _resolve_classroom_faculty(ref: str, org: models.Organization) -> Identity:
+    """Resolve a faculty by id or email; it must be a faculty of the classroom's org."""
+    ref = (ref or "").strip()
+    try:
+        uuid.UUID(ref)
+        faculty = Identity.objects.filter(id=ref).first()
+    except (ValueError, ValidationError):
+        faculty = Identity.objects.filter(email__iexact=ref).first()
+    if faculty is None:
+        raise HttpError(404, "Faculty not found.")
+    if faculty.role != "faculty":
+        raise HttpError(422, "The selected account is not a faculty member.")
+    if faculty.org_id != org.slug:
+        raise HttpError(422, "The selected faculty belongs to a different organization.")
+    return faculty
+
+
 @router.post("/classrooms", auth=BearerAuth())
 def create_classroom(request, payload: ClassroomIn):
     identity = _require_identity(request)
@@ -998,16 +1015,8 @@ def create_classroom(request, payload: ClassroomIn):
     if identity.role == "organization" and org.slug != identity.org_id:
         raise HttpError(403, "Cannot create classroom for another organization.")
     faculty = None
-    if payload.faculty_id:
-        if not payload.faculty_id.strip():
-            raise HttpError(422, "faculty_id must not be empty if provided.")
-        try:
-            uuid.UUID(str(payload.faculty_id))
-            faculty = Identity.objects.filter(id=payload.faculty_id).first()
-        except (ValueError, ValidationError):
-            faculty = Identity.objects.filter(email__iexact=payload.faculty_id.strip()).first()
-        if faculty is None:
-            raise HttpError(404, "Faculty not found.")
+    if payload.faculty_id and payload.faculty_id.strip():
+        faculty = _resolve_classroom_faculty(payload.faculty_id, org)
     c = models.Classroom.objects.create(
         org=org, faculty=faculty,
         name=payload.name, description=payload.description,
@@ -1023,18 +1032,13 @@ def update_classroom(request, classroom_id: str, payload: ClassroomUpdateIn):
     if identity.role not in ("admin", "organization"):
         raise HttpError(403, "Access denied.")
     _ensure_same_org(identity, c.org)
-    if payload.faculty_id is not None:
-        if payload.faculty_id == "":
-            c.faculty = None
+    # Only fields present in the request body are changed. For faculty_id,
+    # an explicit null or "" unassigns the faculty; omitting it leaves it as is.
+    if "faculty_id" in payload.model_fields_set:
+        if payload.faculty_id and payload.faculty_id.strip():
+            c.faculty = _resolve_classroom_faculty(payload.faculty_id, c.org)
         else:
-            try:
-                uuid.UUID(str(payload.faculty_id))
-                faculty = Identity.objects.filter(id=payload.faculty_id).first()
-            except (ValueError, ValidationError):
-                faculty = Identity.objects.filter(email__iexact=payload.faculty_id.strip()).first()
-            if faculty is None:
-                raise HttpError(404, "Faculty not found.")
-            c.faculty = faculty
+            c.faculty = None
     if payload.name is not None:
         c.name = payload.name
     if payload.description is not None:
