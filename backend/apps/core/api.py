@@ -40,6 +40,7 @@ from apps.auth.auth import BearerAuth
 from apps.auth.audit import log_security_event
 from apps.auth.email import send_invite_email
 from apps.auth.models import Identity
+from apps.auth.permissions import get_effective_permissions, Permission
 from apps.auth.ratelimit import ratelimit
 from apps.auth.gitlab_sync import sync_identity
 from apps.core import models
@@ -199,6 +200,52 @@ def _ensure_same_org(identity: Identity, org: Optional[models.Organization]) -> 
     own = _resolve_org(identity)
     if own is None or org is None or own.id != org.id:
         raise HttpError(403, "Access denied.")
+
+
+def _require_permission(identity: Identity, perm: str) -> None:
+    """Raise 403 if the identity doesn't have the required permission."""
+    perms = get_effective_permissions(identity)
+    if perm not in perms:
+        raise HttpError(403, f"Permission denied: {perm} required.")
+
+
+def _require_meeting_permission(identity: Identity, perm: str, meeting: models.Meeting) -> None:
+    """
+    Check permission with ownership rules:
+    - Admin/Faculty: can act on any meeting in their scope
+    - Student: can only act on meetings they created, in classrooms they belong to
+    - Mentor: can act on meetings in their assigned projects
+    """
+    _require_permission(identity, perm)
+    if identity.role in ("admin", "organization"):
+        return
+    if identity.role == "faculty":
+        # Faculty can manage meetings in their classrooms
+        classroom_ids = models.Classroom.objects.filter(faculty=identity).values_list("id", flat=True)
+        project = meeting.project
+        if project.classroom_id not in classroom_ids and project.owner_id != identity.id:
+            raise HttpError(403, "Access denied: meeting not in your classroom scope.")
+        return
+    if identity.role == "mentor":
+        # Mentor can manage meetings in their assigned projects
+        project_ids = models.ProjectMentor.objects.filter(mentor=identity).values_list("project_id", flat=True)
+        if meeting.project_id not in project_ids:
+            raise HttpError(403, "Access denied: meeting not in your assigned projects.")
+        return
+    if identity.role == "student":
+        # Student can only manage meetings they created, in classrooms they're enrolled in
+        if meeting.project.classroom_id:
+            enrolled = models.ClassroomStudent.objects.filter(
+                classroom_id=meeting.project.classroom_id, student=identity
+            ).exists()
+            if not enrolled:
+                raise HttpError(403, "Access denied: not enrolled in this classroom.")
+        # For meetings, we don't have a created_by field. We'll check if they're an attendee
+        # or if they created meeting notes. For now, allow if they're an attendee.
+        attended = models.MeetingAttendee.objects.filter(meeting=meeting, identity=identity).exists()
+        if not attended:
+            raise HttpError(403, "Access denied: you are not a participant of this meeting.")
+        return
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -2593,6 +2640,7 @@ def _resolve_attendee(value: str) -> Identity:
 @router.get("/meetings/by-project/{project_id}", auth=BearerAuth())
 def list_meetings(request, project_id: str):
     identity = _require_identity(request)
+    _require_permission(identity, Permission.MEETINGS_VIEW)
     project = _get_accessible_project(identity, project_id)
     qs = models.Meeting.objects.filter(project=project)
     return [_serialize_meeting(m) for m in qs]
@@ -2601,8 +2649,7 @@ def list_meetings(request, project_id: str):
 @router.post("/meetings", auth=BearerAuth())
 def create_meeting(request, payload: MeetingIn):
     identity = _require_identity(request)
-    if identity.role not in ("admin", "organization", "faculty", "mentor"):
-        raise HttpError(403, "Insufficient permissions.")
+    _require_permission(identity, Permission.MEETINGS_CREATE)
     project = _get_accessible_project(identity, payload.project_id)
     attendee_identities = []
     seen_ids = set()
@@ -2627,10 +2674,8 @@ def create_meeting(request, payload: MeetingIn):
 @router.put("/meetings/{meeting_id}", auth=BearerAuth())
 def update_meeting(request, meeting_id: str, payload: dict = Body(...)):
     identity = _require_identity(request)
-    if identity.role not in ("admin", "organization", "faculty", "mentor"):
-        raise HttpError(403, "Insufficient permissions.")
     m = _get_or_404(models.Meeting, meeting_id, "Meeting")
-    _ensure_project_access(identity, m.project)
+    _require_meeting_permission(identity, Permission.MEETINGS_EDIT, m)
     for field in ("title", "date", "link", "status", "minutes", "next_steps", "student_notes"):
         if field in payload:
             value = payload[field]
@@ -2722,6 +2767,7 @@ def update_meeting_notes(request, meeting_id: str, payload: MeetingNotesIn):
         m = _get_meeting_for_notes(meeting_id, identity)
         if m.status != "Completed":
             raise HttpError(400, "Notes can only be edited for completed meetings.")
+        _require_permission(identity, Permission.MOM_UPDATE)
         m.minutes = (payload.minutes or "").strip()
         m.next_steps = (payload.next_steps or "").strip()
         m.student_notes = (payload.student_notes or "").strip()
@@ -2737,12 +2783,42 @@ def update_meeting_notes(request, meeting_id: str, payload: MeetingNotesIn):
 @router.delete("/meetings/{meeting_id}", auth=BearerAuth())
 def delete_meeting(request, meeting_id: str):
     identity = _require_identity(request)
-    if identity.role not in ("admin", "organization"):
-        raise HttpError(403, "Access denied.")
     m = _get_or_404(models.Meeting, meeting_id, "Meeting")
-    _ensure_project_access(identity, m.project)
+    _require_meeting_permission(identity, Permission.MEETINGS_DELETE, m)
     m.delete()
     return {"ok": True}
+
+
+@router.post("/meetings/{meeting_id}/mom", auth=BearerAuth())
+def create_mom(request, meeting_id: str, payload: MeetingNotesIn):
+    """Create Minutes of Meeting for a completed meeting."""
+    identity = _require_identity(request)
+    _require_permission(identity, Permission.MOM_CREATE)
+    m = _get_or_404(models.Meeting, meeting_id, "Meeting")
+    _ensure_project_access(identity, m.project)
+    if m.status != "Completed":
+        raise HttpError(400, "MoM can only be created for completed meetings.")
+    m.minutes = (payload.minutes or "").strip()
+    m.next_steps = (payload.next_steps or "").strip()
+    m.student_notes = (payload.student_notes or "").strip()
+    m.save(update_fields=["minutes", "next_steps", "student_notes", "updated_at"])
+    return _serialize_meeting(m)
+
+
+@router.put("/meetings/{meeting_id}/mom", auth=BearerAuth())
+def update_mom(request, meeting_id: str, payload: MeetingNotesIn):
+    """Update Minutes of Meeting for a completed meeting."""
+    identity = _require_identity(request)
+    _require_permission(identity, Permission.MOM_UPDATE)
+    m = _get_or_404(models.Meeting, meeting_id, "Meeting")
+    _ensure_project_access(identity, m.project)
+    if m.status != "Completed":
+        raise HttpError(400, "MoM can only be updated for completed meetings.")
+    m.minutes = (payload.minutes or "").strip()
+    m.next_steps = (payload.next_steps or "").strip()
+    m.student_notes = (payload.student_notes or "").strip()
+    m.save(update_fields=["minutes", "next_steps", "student_notes", "updated_at"])
+    return _serialize_meeting(m)
 
 
 # ─── Notifications ──────────────────────────────────────────

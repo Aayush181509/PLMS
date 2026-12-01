@@ -50,6 +50,10 @@ class Permission:
     MEETINGS_EDIT = "meetings.edit"
     MEETINGS_DELETE = "meetings.delete"
 
+    # -- Minutes of Meeting (MoM) --
+    MOM_CREATE = "mom.create"
+    MOM_UPDATE = "mom.update"
+
     # -- Weekly Logs --
     LOGS_VIEW = "logs.view"
     LOGS_CREATE = "logs.create"
@@ -107,6 +111,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         "milestones.view", "milestones.create", "milestones.edit", "milestones.delete",
         "classrooms.view", "classrooms.create", "classrooms.edit", "classrooms.delete", "classrooms.enroll",
         "meetings.view", "meetings.create", "meetings.edit", "meetings.delete",
+        "mom.create", "mom.update",
         "logs.view", "logs.create", "logs.approve",
         "templates.view", "templates.create", "templates.edit", "templates.delete",
         "users.view", "users.create", "users.edit", "users.delete", "users.bulk_upload",
@@ -126,6 +131,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         "milestones.view",
         "classrooms.view", "classrooms.create", "classrooms.edit", "classrooms.delete", "classrooms.enroll",
         "meetings.view", "meetings.create", "meetings.edit", "meetings.delete",
+        "mom.create", "mom.update",
         "logs.view",
         "templates.view",
         "users.view", "users.create", "users.edit", "users.delete", "users.bulk_upload",
@@ -140,6 +146,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         "milestones.view", "milestones.create", "milestones.edit", "milestones.delete",
         "classrooms.view",
         "meetings.view", "meetings.create", "meetings.edit",
+        "mom.create", "mom.update",
         "logs.view", "logs.approve",
         "reports.view",
         "notifications.view",
@@ -154,6 +161,7 @@ DEFAULT_ROLE_PERMISSIONS = {
         "milestones.view",
         "classrooms.view", "classrooms.create", "classrooms.edit", "classrooms.enroll",
         "meetings.view", "meetings.create", "meetings.edit",
+        "mom.create", "mom.update",
         "logs.view", "logs.approve",
         "users.view",
         "reports.view",
@@ -166,7 +174,8 @@ DEFAULT_ROLE_PERMISSIONS = {
         "tasks.view", "tasks.create", "tasks.edit", "tasks.change_status",
         "milestones.view",
         "classrooms.view",
-        "meetings.view", "meetings.create",
+        "meetings.view", "meetings.create", "meetings.edit",
+        "mom.create", "mom.update",
         "logs.view", "logs.create",
         "reports.view",
         "notifications.view",
