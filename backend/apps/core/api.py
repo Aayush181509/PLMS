@@ -343,6 +343,14 @@ class ClassroomIn(Schema):
     description: str = ""
     status: str = "Active"
 
+
+class ClassroomUpdateIn(Schema):
+    org_id: Optional[str] = None
+    faculty_id: Optional[str] = None
+    name: Optional[str] = None
+    description: Optional[str] = None
+    status: Optional[str] = None
+
 class ClassroomOut(Schema):
     id: str
     org_id: str
@@ -1009,28 +1017,30 @@ def create_classroom(request, payload: ClassroomIn):
 
 
 @router.put("/classrooms/{classroom_id}", auth=BearerAuth())
-def update_classroom(request, classroom_id: str, payload: ClassroomIn):
+def update_classroom(request, classroom_id: str, payload: ClassroomUpdateIn):
     identity = _require_identity(request)
     c = _get_or_404(models.Classroom, classroom_id, "Classroom")
     if identity.role not in ("admin", "organization"):
         raise HttpError(403, "Access denied.")
     _ensure_same_org(identity, c.org)
-    if payload.faculty_id:
-        if not payload.faculty_id.strip():
-            raise HttpError(422, "faculty_id must not be empty if provided.")
-        try:
-            uuid.UUID(str(payload.faculty_id))
-            faculty = Identity.objects.filter(id=payload.faculty_id).first()
-        except (ValueError, ValidationError):
-            faculty = Identity.objects.filter(email__iexact=payload.faculty_id.strip()).first()
-        if faculty is None:
-            raise HttpError(404, "Faculty not found.")
-        c.faculty = faculty
-    else:
-        c.faculty = None
-    c.name = payload.name
-    c.description = payload.description
-    c.status = payload.status
+    if payload.faculty_id is not None:
+        if payload.faculty_id == "":
+            c.faculty = None
+        else:
+            try:
+                uuid.UUID(str(payload.faculty_id))
+                faculty = Identity.objects.filter(id=payload.faculty_id).first()
+            except (ValueError, ValidationError):
+                faculty = Identity.objects.filter(email__iexact=payload.faculty_id.strip()).first()
+            if faculty is None:
+                raise HttpError(404, "Faculty not found.")
+            c.faculty = faculty
+    if payload.name is not None:
+        c.name = payload.name
+    if payload.description is not None:
+        c.description = payload.description
+    if payload.status is not None:
+        c.status = payload.status
     c.save()
     return _serialize_classroom(c)
 
