@@ -752,7 +752,8 @@ GITLAB_ROOT_PASSWORD=<random, 12+ chars>
 ```bash
 docker compose up -d --build
 docker compose logs backend-dev | grep "OIDC client"           # "Created OIDC client: GitLab (gitlab)"
-until curl -sf http://localhost:8929/-/readiness >/dev/null; do sleep 10; done; echo ready
+# /-/readiness answers 404 outside GitLab's monitoring allow-list — use the container health instead
+until docker compose ps gitlab | grep -q '(healthy)'; do sleep 10; done; echo ready
 ```
 
 - [ ] **Step 3: Disable GitLab self-registration (once)**
