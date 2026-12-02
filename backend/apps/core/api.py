@@ -210,42 +210,26 @@ def _require_permission(identity: Identity, perm: str) -> None:
 
 
 def _require_meeting_permission(identity: Identity, perm: str, meeting: models.Meeting) -> None:
-    """
-    Check permission with ownership rules:
-    - Admin/Faculty: can act on any meeting in their scope
-    - Student: can only act on meetings they created, in classrooms they belong to
-    - Mentor: can act on meetings in their assigned projects
+    """Permission + project scope for acting on an existing meeting.
+
+    Everyone is limited to meetings of projects they can see (same scoping as
+    every other project resource). Students must also have attended.
     """
     _require_permission(identity, perm)
-    if identity.role in ("admin", "organization"):
-        return
-    if identity.role == "faculty":
-        # Faculty can manage meetings in their classrooms
-        classroom_ids = models.Classroom.objects.filter(faculty=identity).values_list("id", flat=True)
-        project = meeting.project
-        if project.classroom_id not in classroom_ids and project.owner_id != identity.id:
-            raise HttpError(403, "Access denied: meeting not in your classroom scope.")
-        return
-    if identity.role == "mentor":
-        # Mentor can manage meetings in their assigned projects
-        project_ids = models.ProjectMentor.objects.filter(mentor=identity).values_list("project_id", flat=True)
-        if meeting.project_id not in project_ids:
-            raise HttpError(403, "Access denied: meeting not in your assigned projects.")
-        return
-    if identity.role == "student":
-        # Student can only manage meetings they created, in classrooms they're enrolled in
-        if meeting.project.classroom_id:
-            enrolled = models.ClassroomStudent.objects.filter(
-                classroom_id=meeting.project.classroom_id, student=identity
-            ).exists()
-            if not enrolled:
-                raise HttpError(403, "Access denied: not enrolled in this classroom.")
-        # For meetings, we don't have a created_by field. We'll check if they're an attendee
-        # or if they created meeting notes. For now, allow if they're an attendee.
-        attended = models.MeetingAttendee.objects.filter(meeting=meeting, identity=identity).exists()
-        if not attended:
-            raise HttpError(403, "Access denied: you are not a participant of this meeting.")
-        return
+    _ensure_project_access(identity, meeting.project)
+    if identity.role == "student" and not models.MeetingAttendee.objects.filter(
+        meeting=meeting, identity=identity
+    ).exists():
+        raise HttpError(403, "You must be a participant of this meeting.")
+
+
+def _ensure_can_write_mom(identity: Identity, meeting: models.Meeting) -> None:
+    """Staff on the project may write minutes; students only if they attended."""
+    _ensure_project_access(identity, meeting.project)
+    if identity.role == "student" and not models.MeetingAttendee.objects.filter(
+        meeting=meeting, identity=identity
+    ).exists():
+        raise HttpError(403, "You must be a participant of this meeting.")
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -2676,6 +2660,10 @@ def update_meeting(request, meeting_id: str, payload: dict = Body(...)):
     identity = _require_identity(request)
     m = _get_or_404(models.Meeting, meeting_id, "Meeting")
     _require_meeting_permission(identity, Permission.MEETINGS_EDIT, m)
+    if identity.role == "student":
+        restricted = set(payload) & {"title", "date", "link", "status", "minutes", "next_steps"}
+        if restricted:
+            raise HttpError(403, "Students can only update their own notes on a meeting.")
     for field in ("title", "date", "link", "status", "minutes", "next_steps", "student_notes"):
         if field in payload:
             value = payload[field]
@@ -2795,9 +2783,11 @@ def create_mom(request, meeting_id: str, payload: MeetingNotesIn):
     identity = _require_identity(request)
     _require_permission(identity, Permission.MOM_CREATE)
     m = _get_or_404(models.Meeting, meeting_id, "Meeting")
-    _ensure_project_access(identity, m.project)
+    _ensure_can_write_mom(identity, m)
     if m.status != "Completed":
         raise HttpError(400, "MoM can only be created for completed meetings.")
+    if (m.minutes or "").strip():
+        raise HttpError(409, "Minutes already exist for this meeting; update them instead.")
     m.minutes = (payload.minutes or "").strip()
     m.next_steps = (payload.next_steps or "").strip()
     m.student_notes = (payload.student_notes or "").strip()
@@ -2811,7 +2801,7 @@ def update_mom(request, meeting_id: str, payload: MeetingNotesIn):
     identity = _require_identity(request)
     _require_permission(identity, Permission.MOM_UPDATE)
     m = _get_or_404(models.Meeting, meeting_id, "Meeting")
-    _ensure_project_access(identity, m.project)
+    _ensure_can_write_mom(identity, m)
     if m.status != "Completed":
         raise HttpError(400, "MoM can only be updated for completed meetings.")
     m.minutes = (payload.minutes or "").strip()
