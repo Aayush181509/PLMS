@@ -42,10 +42,10 @@ from apps.auth.email import send_invite_email
 from apps.auth.models import Identity
 from apps.auth.permissions import get_effective_permissions, Permission
 from apps.auth.ratelimit import ratelimit
-from apps.core.gitlab_users import ensure_gitlab_user, is_reserved_email
+from apps.core.gitlab_users import block_gitlab_user, ensure_gitlab_user, is_reserved_email
 from apps.core import models
 from apps.core.repo_service import archive_repo, provision
-from apps.core.signals import _recalculate_milestone
+from apps.core.signals import _recalculate_milestone, schedule_identity_resync
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -1975,7 +1975,17 @@ def set_organization_verify(request, org_slug: str, payload: OrganizationVerifyI
     # Keep the linked org account's active status in sync so UIs driven by
     # /auth/users (Organizations page, Add Users org dropdown) reflect an
     # approve/revoke immediately after the next fetch.
-    Identity.objects.filter(org_id=o.slug, role="organization").update(is_active=payload.verified)
+    # Each account is saved on its own so its GitLab account is blocked or
+    # unblocked and the org's repositories drop or regain it.
+    for org_admin in Identity.objects.filter(org_id=o.slug, role="organization").exclude(is_active=payload.verified):
+        org_admin.is_active = payload.verified
+        org_admin.save(update_fields=["is_active", "updated_at"])
+        if payload.verified:
+            if org_admin.gitlab_user_id:
+                ensure_gitlab_user(org_admin)
+        else:
+            block_gitlab_user(org_admin)
+        schedule_identity_resync(org_admin, org_admin.role, org_admin.org_id)
     return {
         "id": str(o.id), "name": o.name, "slug": o.slug,
         "is_verified": o.is_verified, "is_revoked": o.is_revoked,
@@ -2005,6 +2015,13 @@ def delete_organization(request, org_id: str):
         o = models.Organization.objects.filter(slug=org_id).first()
     if o is None:
         raise HttpError(404, "Organization not found.")
+    # Block every member's GitLab account first: once the identities are gone,
+    # nothing would ever block them, so refuse while GitLab cannot be reached.
+    for member in Identity.objects.filter(org_id=o.slug).exclude(gitlab_user_id=None):
+        if not block_gitlab_user(member):
+            raise HttpError(503, "GitLab unavailable, try again.")
+    for project in models.Project.objects.filter(org=o).exclude(gitlab_project_id=None):
+        archive_repo(project)
     try:
         with transaction.atomic():
             o.delete()
