@@ -108,6 +108,23 @@ def schedule_gitlab_sync(project_id) -> None:
     transaction.on_commit(_PendingGitLabSync(project_id))
 
 
+def schedule_identity_resync(identity, old_role: str, old_org_id) -> None:
+    """After a role, organization or active-state change, resync every repository
+    whose members could depend on this person (after commit, once per project)."""
+    from django.db.models import Q
+
+    roles = {old_role, identity.role}
+    projects = Project.objects.exclude(gitlab_project_id=None)
+    if "admin" not in roles:  # super admins are on every repository
+        related = (Q(memberships__member=identity) | Q(mentor_assignments__mentor=identity)
+                   | Q(owner=identity) | Q(classroom__faculty=identity))
+        if "organization" in roles:  # org admins are on every repository of their org
+            related |= Q(org__slug__in=[o for o in (old_org_id, identity.org_id) if o])
+        projects = projects.filter(related)
+    for project_id in projects.values_list("pk", flat=True).distinct():
+        schedule_gitlab_sync(project_id)
+
+
 def _sync_gitlab_members(project: Project) -> None:
     if project.gitlab_project_id:
         schedule_gitlab_sync(project.pk)

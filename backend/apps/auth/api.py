@@ -20,6 +20,7 @@ from apps.auth.email import send_invite_email
 from apps.auth.models import Credential, Identity, RefreshToken, Session
 from apps.core.gitlab_users import block_gitlab_user, ensure_gitlab_user, is_reserved_email
 from apps.core.models import Organization
+from apps.core.signals import schedule_identity_resync
 from apps.auth.permissions import get_effective_permissions
 from apps.auth.ratelimit import dual_ratelimit, ratelimit
 from apps.auth.roles import require_role
@@ -960,6 +961,7 @@ def update_user(request, user_id: str, payload: dict = Body(...)):
         raise HttpError(404, "User not found.")
     if identity.role == "organization" and i.org_id != identity.org_id:
         raise HttpError(403, "Access denied.")
+    old_role, old_org_id, old_active = i.role, i.org_id, i.is_active
     if "role" in payload and payload["role"] != i.role:
         # Same guard as the invite endpoints: valid role only, and organization
         # admins can never grant (or strip) admin/organization roles.
@@ -1000,6 +1002,10 @@ def update_user(request, user_id: str, payload: dict = Body(...)):
             _revoke_idp_sessions_for_identity(i)
         if i.gitlab_user_id:
             ensure_gitlab_user(i)
+
+    # Repository memberships follow role, organization and active state.
+    if (i.role, i.org_id, i.is_active) != (old_role, old_org_id, old_active):
+        schedule_identity_resync(i, old_role, old_org_id)
 
     return _user_dict(i)
 

@@ -133,3 +133,76 @@ class RepoSyncSchedulingTest(TestCase):
 class ClientTimeoutTest(TestCase):
     def test_connect_timeout_is_short(self):
         self.assertEqual(GitLabClient().timeout, (3, 15))
+
+
+@override_settings(GITLAB_SYNC_TOKEN="t", GITLAB_GROUP_ID="100", RATE_LIMIT_ENABLED=False)
+class IdentityChangeResyncTest(TestCase):
+    """PUT /api/auth/users/{id} changes to role, org or isActive update repo members."""
+
+    def setUp(self):
+        self.fake = FakeGitLabClient()
+        for target in ("apps.core.repo_service.get_client", "apps.core.gitlab_users.get_client"):
+            p = patch(target, return_value=self.fake)
+            p.start()
+            self.addCleanup(p.stop)
+        self.org = models.Organization.objects.create(
+            name="Kings", slug="kings", is_verified=True, firestore_id=str(uuid.uuid4()))
+        models.Organization.objects.create(
+            name="Other", slug="other", is_verified=True, firestore_id=str(uuid.uuid4()))
+        self.other_org = models.Organization.objects.get(slug="other")
+        self.admin = _identity("admin", org=None)
+        session = Session.objects.create(identity=self.admin, expires_at=session_expiry())
+        token, _ = create_access_token(self.admin, session.id)
+        self.headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        self.faculty = _identity("faculty")
+        self.student = _identity("student")
+        self.project = models.Project.objects.create(
+            org=self.org, owner=self.faculty, title="Lib", start_date="2026-01-01",
+            end_date="2026-12-31", firestore_id=str(uuid.uuid4()))
+        self.other_project = models.Project.objects.create(
+            org=self.other_org, owner=_identity("faculty", org="other"), title="Far", start_date="2026-01-01",
+            end_date="2026-12-31", firestore_id=str(uuid.uuid4()))
+        with self.captureOnCommitCallbacks(execute=True):
+            models.ProjectMember.objects.create(project=self.project, member=self.student, joined_at="2026-01-01")
+        provision(self.project)
+        provision(self.other_project)
+        for p in (self.project, self.other_project):
+            p.refresh_from_db()
+        self.student.refresh_from_db()
+
+    def _put(self, identity, data):
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = Client().put(f"/api/auth/users/{identity.id}", data=data,
+                                content_type="application/json", **self.headers)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        identity.refresh_from_db()
+
+    def _level(self, project, identity):
+        return self.fake.members[project.gitlab_project_id].get(identity.gitlab_user_id)
+
+    def test_new_org_admin_gets_reporter_on_org_repos(self):
+        person = _identity("faculty")
+        self._put(person, {"role": "organization"})
+        self.assertEqual(self._level(self.project, person), 20)
+        self.assertIsNone(self._level(self.other_project, person))
+
+    def test_org_admin_moved_to_other_org_switches_repos(self):
+        person = _identity("organization")
+        provision(self.project)  # gives the org admin access to kings
+        person.refresh_from_db()
+        self.assertEqual(self._level(self.project, person), 20)
+        self._put(person, {"orgId": "other"})
+        self.assertIsNone(self._level(self.project, person))
+        self.assertEqual(self._level(self.other_project, person), 20)
+
+    def test_new_super_admin_gets_reporter_everywhere(self):
+        person = _identity("faculty", org="other")
+        self._put(person, {"role": "admin"})
+        self.assertEqual(self._level(self.project, person), 20)
+        self.assertEqual(self._level(self.other_project, person), 20)
+
+    def test_deactivated_member_loses_access(self):
+        self.assertEqual(self._level(self.project, self.student), 30)
+        self._put(self.student, {"isActive": False})
+        self.assertIsNone(self._level(self.project, self.student))
+        self.assertEqual(self.fake.users[self.student.gitlab_user_id].state, "blocked")
