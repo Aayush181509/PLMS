@@ -430,6 +430,18 @@ class InviteEmailFlowTest(TestCase):
         mock_send.assert_called_once()
 
 
+    def test_direct_create_marks_email_verified(self):
+        """Admin-created accounts (with a password) must be able to use GitLab SSO."""
+        res = self.client.post(
+            "/api/auth/invite",
+            data={"email": "direct@example.com", "name": "Direct", "role": "student", "password": "LongEnough123!"},
+            content_type="application/json",
+            **self.admin_headers,
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(Identity.objects.get(email="direct@example.com").email_verified)
+
+
 @override_settings(GITLAB_SYNC_TOKEN="test-sync-token")
 class LogoutRevocationTest(TestCase):
     """Tests for logout and session revocation flows."""

@@ -592,6 +592,7 @@ def _invite_identity(identity, payload: InviteIn):
                 role=payload.role,
                 org_id=org_id,
                 is_active=True,
+                email_verified=True,  # admin-created accounts are trusted (needed for GitLab SSO)
             )
             Credential.objects.create(
                 identity=created,
