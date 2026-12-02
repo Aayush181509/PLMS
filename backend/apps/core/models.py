@@ -807,65 +807,6 @@ class Evaluation(models.Model):
 # Template
 # ---------------------------------------------------------------------------
 
-# ---------------------------------------------------------------------------
-# GitLab Provisioning Outbox
-# ---------------------------------------------------------------------------
-
-
-class GitLabOutboxEvent(models.TextChoices):
-    """Types of GitLab provisioning events."""
-
-    CREATE_USER = "create_user", "Create User"
-    UPDATE_USER = "update_user", "Update User"
-    BLOCK_USER = "block_user", "Block User"
-    UNBLOCK_USER = "unblock_user", "Unblock User"
-    UPDATE_MEMBERSHIP = "update_membership", "Update Membership"
-    CREATE_REPO = "create_repo", "Create Repository"
-    UPDATE_REPO = "update_repo", "Update Repository"
-    ARCHIVE_REPO = "archive_repo", "Archive Repository"
-
-
-class GitLabOutbox(models.Model):
-    """
-    Outbox table for reliable GitLab provisioning events.
-
-    Events are written in the same DB transaction as the PLMS change,
-    then processed asynchronously by a worker with retry and exponential backoff.
-    """
-
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
-    event_type = models.CharField(max_length=30, choices=GitLabOutboxEvent.choices)
-    payload = models.JSONField(default=dict)
-    status = models.CharField(
-        max_length=20,
-        choices=[
-            ("pending", "Pending"),
-            ("processing", "Processing"),
-            ("completed", "Completed"),
-            ("failed", "Failed"),
-            ("dead_letter", "Dead Letter"),
-        ],
-        default="pending",
-    )
-    attempts = models.PositiveIntegerField(default=0)
-    max_attempts = models.PositiveIntegerField(default=5)
-    last_error = models.TextField(blank=True, default="")
-    next_retry_at = models.DateTimeField(null=True, blank=True)
-    processed_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)
-
-    class Meta:
-        db_table = "gitlab_outbox"
-        ordering = ["created_at"]
-        indexes = [
-            models.Index(fields=["status", "next_retry_at"]),
-            models.Index(fields=["event_type", "status"]),
-        ]
-
-    def __str__(self):
-        return f"{self.event_type} ({self.status})"
-
 
 class Template(models.Model):
     """Reusable project template with phases and milestone definitions."""
