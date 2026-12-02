@@ -125,6 +125,20 @@ class EnsureGitLabUserTest(TestCase):
         ensure_gitlab_user(ident)
         self.assertEqual(self.fake.users[user.id].state, "blocked")
 
+    def test_previously_linked_admin_account_is_refused(self):
+        # A link made before the takeover fix must not keep working.
+        ident = _identity()
+        bot = self.fake.create_user("plms-bot@plms.invalid", "plms-bot", "Bot",
+                                    provider=PROVIDER, extern_uid=str(ident.id))
+        bot.is_admin = True
+        ident.gitlab_user_id = bot.id
+        ident.gitlab_extern_uid = str(ident.id)
+        ident.save()
+        self.assertIsNone(ensure_gitlab_user(ident))
+        ident.refresh_from_db()
+        self.assertEqual(ident.gitlab_sync_status, "conflict")
+        self.assertIsNone(ident.gitlab_user_id)  # the stale link is dropped
+
     def test_no_link_call_when_extern_uid_match_exists(self):
         ident = _identity()
         existing = self.fake.create_user(

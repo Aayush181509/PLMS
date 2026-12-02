@@ -72,11 +72,11 @@ def _record(identity: Identity, status: str, error: str = "") -> None:
 
 
 def adoption_refusal(user: GitLabUser, sub: str) -> str:
-    """Why an existing GitLab account found by email must not be linked to `sub` ("" = safe)."""
+    """Why an existing GitLab account must not be used for PLMS user `sub` ("" = safe)."""
     if user.is_admin:
-        return f"GitLab account '{user.username}' with this email is an instance admin"
+        return f"GitLab account '{user.username}' is an instance admin"
     if user.bot:
-        return f"GitLab account '{user.username}' with this email is a bot"
+        return f"GitLab account '{user.username}' is a bot"
     if user.username.lower() in PROTECTED_USERNAMES:
         return f"GitLab account '{user.username}' is reserved"
     for ident in user.identities:
@@ -110,11 +110,14 @@ def ensure_gitlab_user(identity: Identity, client=None, *, raise_network: bool =
             linked = user is not None  # SSO link already exists in GitLab
         if user is None:
             user = client.find_user_by_email(identity.email)
-            refusal = adoption_refusal(user, sub) if user is not None else ""
-            if refusal:
-                logger.warning("Refusing to link identity %s: %s", identity.id, refusal)
-                _record(identity, "conflict", refusal)
-                return None
+        # Checked however the account was found, so a link made before this
+        # check existed (e.g. to plms-bot) stops working too.
+        refusal = adoption_refusal(user, sub) if user is not None else ""
+        if refusal:
+            logger.warning("Refusing to link identity %s: %s", identity.id, refusal)
+            identity.gitlab_user_id, identity.gitlab_username, identity.gitlab_extern_uid = None, "", ""
+            _record(identity, "conflict", refusal)
+            return None
         if user is None:
             user = client.create_user(
                 identity.email, _unique_username(client, _base_username(identity)),
