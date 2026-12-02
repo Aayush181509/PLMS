@@ -59,7 +59,14 @@ def _resolve_org(identity: Identity):
 
 
 def _filter_projects(qs: QuerySet, identity: Identity) -> QuerySet:
-    """Apply RBAC to a Project queryset."""
+    """Apply RBAC to a Project queryset.
+
+    Visibility is relationship-based: a user can see a project if ANY apply:
+    - they own or are a member of the project
+    - they are the project's mentor
+    - they are the assigned faculty of the project's classroom
+    - they are in the same organization (Org role) or are Admin
+    """
     role = identity.role
     if role == "admin":
         return qs
@@ -70,9 +77,14 @@ def _filter_projects(qs: QuerySet, identity: Identity) -> QuerySet:
         classroom_ids = models.Classroom.objects.filter(
             faculty=identity
         ).values_list("id", flat=True)
+        mentor_project_ids = models.ProjectMentor.objects.filter(
+            mentor=identity
+        ).values_list("project_id", flat=True)
         return qs.filter(
-            Q(classroom_id__in=classroom_ids) | Q(owner=identity)
-        )
+            Q(classroom_id__in=classroom_ids)
+            | Q(owner=identity)
+            | Q(id__in=mentor_project_ids)
+        ).distinct()
     if role == "mentor":
         project_ids = models.ProjectMentor.objects.filter(
             mentor=identity
@@ -94,7 +106,18 @@ def _filter_classrooms(qs: QuerySet, identity: Identity) -> QuerySet:
     if role in ("organization",):
         return qs.filter(org=org)
     if role == "faculty":
-        return qs.filter(faculty=identity)
+        faculty_classroom_ids = models.Classroom.objects.filter(
+            faculty=identity
+        ).values_list("id", flat=True)
+        mentor_project_ids = models.ProjectMentor.objects.filter(
+            mentor=identity
+        ).values_list("project_id", flat=True)
+        mentor_classroom_ids = models.Project.objects.filter(
+            id__in=mentor_project_ids
+        ).exclude(classroom__isnull=True).values_list("classroom_id", flat=True)
+        return qs.filter(
+            Q(id__in=faculty_classroom_ids) | Q(id__in=mentor_classroom_ids)
+        ).distinct()
     if role == "mentor":
         project_ids = models.ProjectMentor.objects.filter(
             mentor=identity
@@ -1210,9 +1233,9 @@ def list_projects_by_classroom(request, classroom_id: str):
 @router.post("/projects", auth=BearerAuth())
 def create_project(request, payload: ProjectIn):
     identity = _require_identity(request)
-    # Restrict project creation to faculty and admin only
-    if identity.role not in ("admin", "faculty"):
-        raise HttpError(403, "Only faculty members can create projects.")
+    # Restrict project creation to admin, organization, and faculty
+    if identity.role not in ("admin", "organization", "faculty"):
+        raise HttpError(403, "Only admin, organization, or faculty members can create projects.")
     org = _get_or_404(models.Organization, payload.org_id, "Organization")
     _ensure_same_org(identity, org)
     owner = None
@@ -2136,9 +2159,13 @@ def _get_milestone_for_summary(milestone_id: str, identity: Identity, for_upload
         classroom_ids = models.Classroom.objects.filter(
             faculty=identity
         ).values_list("id", flat=True)
+        is_mentor = models.ProjectMentor.objects.filter(
+            project=project, mentor=identity
+        ).exists()
         has_project_access = (
             project.classroom_id in classroom_ids
             or project.owner_id == identity.id
+            or is_mentor
         )
     else:
         has_project_access = (
