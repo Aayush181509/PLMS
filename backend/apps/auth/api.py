@@ -18,8 +18,7 @@ from apps.auth.audit import log_security_event
 from apps.auth.auth import BearerAuth
 from apps.auth.email import send_invite_email
 from apps.auth.models import Credential, Identity, RefreshToken, Session
-from apps.core.gitlab_users import block_gitlab_user_on_deletion, sync_gitlab_user_on_identity_change
-from apps.auth.gitlab_sync import sync_identity
+from apps.core.gitlab_users import block_gitlab_user, ensure_gitlab_user
 from apps.core.models import Organization
 from apps.auth.permissions import get_effective_permissions
 from apps.auth.ratelimit import dual_ratelimit, ratelimit
@@ -200,7 +199,7 @@ def register(request, payload: RegisterIn):
         tokens = _issue_tokens(identity, session)
 
     # Sync GitLab user (non-blocking)
-    sync_identity(identity)
+    ensure_gitlab_user(identity)
 
     resp = JsonResponse({"accessToken": tokens["accessToken"], "expiresIn": tokens["expiresIn"]})
     _set_refresh_cookie(resp, tokens["refreshToken"])
@@ -601,7 +600,7 @@ def _invite_identity(identity, payload: InviteIn):
             )
 
         # Sync GitLab user (non-blocking)
-        sync_identity(created)
+        ensure_gitlab_user(created)
 
         return {"id": str(created.id), "email": created.email}, False
 
@@ -737,7 +736,8 @@ def set_password(request, payload: SetPasswordIn):
     log_security_event("password_set_via_invite", identity=identity, ip_address=_client_ip(request))
 
     # Sync GitLab user (non-blocking)
-    sync_gitlab_user_on_identity_change(identity)
+    if identity.gitlab_user_id:
+        ensure_gitlab_user(identity)
 
     return {"message": "Password set successfully. You can now log in."}
 
@@ -789,7 +789,8 @@ def accept_invite(request, payload: InviteAcceptIn):
         _set_idp_cookie(resp, raw_idp)
 
     # Sync GitLab user (non-blocking)
-    sync_gitlab_user_on_identity_change(identity)
+    if identity.gitlab_user_id:
+        ensure_gitlab_user(identity)
 
     return resp
 
@@ -988,13 +989,15 @@ def update_user(request, user_id: str, payload: dict = Body(...)):
         if _revoke_idp_sessions_for_identity is not None:
             _revoke_idp_sessions_for_identity(i)
         # Also sync GitLab user for group membership changes
-        sync_gitlab_user_on_identity_change(i)
+        if i.gitlab_user_id:
+            ensure_gitlab_user(i)
 
     # Sync GitLab user if isActive changed (non-blocking)
     if "isActive" in payload:
         if _revoke_idp_sessions_for_identity is not None:
             _revoke_idp_sessions_for_identity(i)
-        sync_gitlab_user_on_identity_change(i)
+        if i.gitlab_user_id:
+            ensure_gitlab_user(i)
 
     return _user_dict(i)
 
@@ -1012,7 +1015,7 @@ def delete_user(request, user_id: str):
         raise HttpError(403, "Cannot delete admin users.")
 
     # Block GitLab user before deletion (non-blocking)
-    block_gitlab_user_on_deletion(i)
+    block_gitlab_user(i)
 
     i.delete()
     return {"ok": True}

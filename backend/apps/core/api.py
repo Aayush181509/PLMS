@@ -42,7 +42,7 @@ from apps.auth.email import send_invite_email
 from apps.auth.models import Identity
 from apps.auth.permissions import get_effective_permissions, Permission
 from apps.auth.ratelimit import ratelimit
-from apps.auth.gitlab_sync import sync_identity
+from apps.core.gitlab_users import ensure_gitlab_user
 from apps.core import models
 from apps.core.repo_service import provision, sync_members
 from apps.core.signals import _recalculate_milestone
@@ -2075,7 +2075,7 @@ def create_organization(request, payload: OrganizationCreateIn):
         raise HttpError(422, str(e))
 
     # Sync GitLab user (non-blocking) - will create user but they remain blocked until activated
-    sync_identity(auth_identity)
+    ensure_gitlab_user(auth_identity)
 
     invite_link = f"{settings.FRONTEND_URL}/set-password?token={token}"
     email_sent = send_invite_email(

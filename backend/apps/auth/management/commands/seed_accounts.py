@@ -11,7 +11,7 @@ from django.core.management.base import BaseCommand
 from django.contrib.auth.hashers import make_password
 
 from apps.auth.models import Identity, Credential
-from apps.auth.gitlab_sync import sync_identity
+from apps.core.gitlab_users import ensure_gitlab_user
 
 
 SEED_ACCOUNTS = [
@@ -74,7 +74,7 @@ class Command(BaseCommand):
             )
 
             # Sync GitLab user (non-blocking)
-            sync_identity(identity)
+            ensure_gitlab_user(identity)
 
             self.stdout.write(self.style.SUCCESS(f"  OK    {email}  role={acct['role']}  org={acct['org_id'] or '(none)'}"))
             created += 1
