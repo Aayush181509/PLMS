@@ -72,7 +72,7 @@ GITLAB_GROUP_ID=123
 
 - `GITLAB_URL` — internal Docker network URL (used by the backend to call the GitLab API)
 - `GITLAB_SYNC_TOKEN` — personal access token of the `plms-bot` service account (api scope only, 364-day expiry; rerun the bootstrap yearly)
-- `GITLAB_GROUP_ID` — numeric ID of the top-level `plms` group
+- `GITLAB_GROUP_ID` — numeric ID of the top-level `plms` group (informational; repositories are placed by the group path)
 
 Restart the backend to pick up the new env vars, then apply migrations:
 
@@ -83,10 +83,14 @@ docker compose exec backend-dev python manage.py migrate
 
 ### What the Bootstrap Does
 
-1. Creates the service account `plms-bot` (instance admin, never a human login).
+1. Creates the service account `plms-bot` (instance admin, never a human login; re-activated if blocked).
 2. Creates a personal access token for it with `api` scope only (no `sudo`), 364-day expiry.
 3. Creates the top-level private group `plms`.
 4. Disables public sign-up on GitLab.
+
+PLMS creates GitLab accounts only for verified emails and never links a PLMS login to
+an admin, bot or service account. On GitLab instances set up with the old
+`scripts/gitlab_bootstrap.sh`, block or delete the unused `plms-service` user.
 
 ### Management Commands
 

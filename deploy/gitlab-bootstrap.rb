@@ -29,6 +29,10 @@ unless bot
   raise "could not create #{BOT_USERNAME}: #{bot.errors.full_messages.join(', ')}" unless bot&.persisted?
 end
 bot.update!(admin: true) unless bot.admin?
+bot.activate if bot.blocked?
+
+# Accounts come only from PLMS: no public sign-up.
+Gitlab::CurrentSettings.update!(signup_enabled: false) if Gitlab::CurrentSettings.signup_enabled?
 
 group = Group.find_by_full_path(GROUP_PATH)
 unless group

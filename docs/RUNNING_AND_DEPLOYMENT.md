@@ -495,7 +495,7 @@ Only the `root` account has a GitLab password, for emergencies:
 2. Start: `docker compose up -d --build`. GitLab's first start takes 3–5 minutes;
    wait until `docker compose ps` shows `plms-gitlab ... (healthy)`. The backend log
    shows `Created OIDC client: GitLab (gitlab)`.
-3. Turn off GitLab self-registration (once):
+3. Turn off GitLab self-registration (once; the F4 bootstrap script also does this):
    ```bash
    docker compose exec gitlab gitlab-rails runner "ApplicationSetting.current.update!(signup_enabled: false)"
    ```
@@ -582,8 +582,10 @@ Layout: `plms/<organization>/<classroom>-<6 hex>/<project>-<6 hex>`
 | PLMS super admin | Reporter, on every repo |
 
 A person with several roles gets the highest level. Deactivated PLMS accounts lose
-all memberships and their GitLab account is blocked. No person is a GitLab instance
-admin; only `root` (break-glass) and the `plms-bot` service account are.
+all memberships and their GitLab account is blocked; deleting a project removes
+everyone from its (archived) repository. No person is a GitLab instance admin; only
+`root` (break-glass) and the `plms-bot` service account are, and PLMS never links a
+PLMS login to either.
 
 **Setup (once per GitLab):**
 
@@ -599,6 +601,8 @@ admin; only `root` (break-glass) and the `plms-bot` service account are.
    GITLAB_SYNC_TOKEN=<token printed by the script>
    GITLAB_GROUP_ID=<group id printed by the script>
    ```
+   (`GITLAB_GROUP_ID` is informational: repositories are placed by looking up the
+   `plms` group by path.)
 3. Apply migrations and restart the backend, then create repositories for existing
    projects (and accounts for existing people) with the first reconcile:
    ```bash
@@ -611,13 +615,31 @@ admin; only `root` (break-glass) and the `plms-bot` service account are.
 4. On the server, keep it reconciled — it retries failed repositories and blocks
    leavers (`crontab -e`):
    ```cron
-   */15 * * * * cd $HOME/PLMS && docker compose exec -T backend python manage.py gitlab_sync
+   */15 * * * * cd $HOME/PLMS && /usr/bin/env PATH=/usr/local/bin:/usr/bin:/bin docker compose exec -T backend python manage.py gitlab_sync >> $HOME/plms-gitlab-sync.log 2>&1
    ```
-   (adjust the path to your checkout)
+   (adjust the path to your checkout; cron's PATH usually does not include docker —
+   if `docker` lives elsewhere, run `which docker` and use that directory or the full
+   path). Output goes to `~/plms-gitlab-sync.log`.
 
 Changes in PLMS (adding or removing a member, `read`/`none`, freezing, a mentor, a
-role change) reach GitLab immediately. If GitLab is down or the token is empty,
-PLMS keeps working; the cron run repairs it later.
+role, organization or active-state change, deleting a project) reach GitLab within
+seconds; the 15-minute `gitlab_sync` is the safety net. If GitLab is down or the token
+is empty, PLMS keeps working and the cron run repairs it later. The one exception:
+deleting a PLMS user who has a GitLab account answers "GitLab unavailable, try again"
+while GitLab is down, because their GitLab account must be blocked first.
+
+**GitLab accounts.** A person gets a GitLab account (signing in through PLMS) once their
+PLMS email is verified — invited and admin-created accounts are, self-registered ones
+after the verification link. If GitLab already has an account with the same email,
+PLMS links it only when it is an ordinary user not linked to another PLMS person;
+it never links an admin, a bot or a service account such as `root` or `plms-bot`.
+Such a person shows GitLab status `conflict` (`gitlab_last_error` says why); rename or
+remove the clashing GitLab account by hand, then run `gitlab_sync`. Email domains
+`.invalid`, `.local`, `.localhost` and `.test` cannot be used for PLMS accounts.
+
+**Older installs:** if this GitLab was set up with the old `scripts/gitlab_bootstrap.sh`,
+it has a `plms-service` admin account that is no longer used. Block it (or delete it)
+as root: Admin → Users → `plms-service` → Block.
 
 **Token renewal (every year, before it expires):** rerun the bootstrap script (step 1),
 put the new `GITLAB_SYNC_TOKEN` in `.env`, then `docker compose up -d backend`.
