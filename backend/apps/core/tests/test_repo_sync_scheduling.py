@@ -121,6 +121,27 @@ class RepoSyncSchedulingTest(TestCase):
         self.students[0].refresh_from_db()
         self.assertIsNotNone(self.students[0].gitlab_user_id)
 
+    def test_request_path_never_touches_the_bot_account(self):
+        # A link made by older code points a PLMS identity at plms-bot itself.
+        s = self.students[0]
+        s.gitlab_user_id = FakeGitLabClient.BOT_ID
+        s.save()
+        models.ProjectMember.objects.create(project=self.project, member=s, joined_at="2026-01-01",
+                                            repo_access=models.RepoAccessLevel.READ)
+        self.fake.calls.clear()
+        sync_members(self.project)
+        self.assertEqual(self.fake.members[self.project.gitlab_project_id][FakeGitLabClient.BOT_ID], 50)
+        models.ProjectMember.objects.filter(member=s).delete()
+        sync_members(self.project)
+        self.assertEqual(self.fake.members[self.project.gitlab_project_id][FakeGitLabClient.BOT_ID], 50)
+
+    def test_archive_never_removes_the_bot_account(self):
+        from apps.core.repo_service import archive_repo
+        _identity("student", gitlab_user_id=FakeGitLabClient.BOT_ID)  # stale link to plms-bot
+        archive_repo(self.project)
+        self.assertEqual(self.fake.members[self.project.gitlab_project_id], {FakeGitLabClient.BOT_ID: 50})
+        self.assertTrue(self.fake.projects[self.project.gitlab_project_id].get("archived"))
+
     def test_network_error_aborts_sync_after_first_call(self):
         for s in self.students:
             models.ProjectMember.objects.create(project=self.project, member=s, joined_at="2026-01-01")

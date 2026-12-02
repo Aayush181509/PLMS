@@ -70,3 +70,12 @@ class GitLabClientTest(SimpleTestCase):
         self.assertTrue(user.is_admin)
         self.assertTrue(user.bot)
         self.assertEqual(user.identities, [{"provider": "openid_connect", "extern_uid": "abc"}])
+
+    def test_current_user_id_is_cached_per_token(self):
+        from apps.core import gitlab_client
+        gitlab_client._current_user_ids.clear()
+        with patch("requests.Session.request", return_value=_resp(200, dict(USER, id=2))) as req:
+            self.assertEqual(GitLabClient().current_user_id(), 2)
+            self.assertEqual(GitLabClient().current_user_id(), 2)
+        self.assertEqual(req.call_count, 1)
+        self.assertTrue(req.call_args.args[1].endswith("/api/v4/user"))

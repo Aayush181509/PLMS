@@ -199,3 +199,36 @@ class EnsureGitLabUserTest(TestCase):
         ensure_gitlab_user(ident)
         self.fake.fail_with(GitLabError("404 Not found", status_code=404))
         self.assertTrue(block_gitlab_user(ident))
+
+    def _link_to_admin(self, ident):
+        """An identity linked by older code to the bot/admin account."""
+        admin = self.fake.create_user("plms-bot@plms.invalid", "plms-bot", "Bot",
+                                      provider=PROVIDER, extern_uid=str(ident.id))
+        admin.is_admin = True
+        ident.gitlab_user_id = admin.id
+        ident.gitlab_extern_uid = str(ident.id)
+        ident.save()
+        self.fake.calls.clear()
+        return admin
+
+    def test_block_gitlab_user_never_blocks_admin_or_bot(self):
+        ident = _identity(is_active=False)
+        admin = self._link_to_admin(ident)
+        self.assertTrue(block_gitlab_user(ident))
+        self.assertEqual(self.fake.users[admin.id].state, "active")
+        self.assertNotIn("block_user", self.fake.calls)
+        self.assertNotIn("revoke_all_personal_access_tokens", self.fake.calls)
+        ident.refresh_from_db()
+        self.assertIsNone(ident.gitlab_user_id)
+        self.assertEqual(ident.gitlab_sync_status, "conflict")
+        self.assertIn("admin", ident.gitlab_last_error)
+
+    def test_unverified_leaver_linked_to_admin_does_not_block_it(self):
+        ident = _identity(is_active=False, email_verified=False)
+        admin = self._link_to_admin(ident)
+        self.assertIsNone(ensure_gitlab_user(ident))
+        self.assertEqual(self.fake.users[admin.id].state, "active")
+        self.assertNotIn("revoke_all_personal_access_tokens", self.fake.calls)
+        ident.refresh_from_db()
+        self.assertEqual(ident.gitlab_sync_status, "conflict")
+        self.assertIsNone(ident.gitlab_user_id)

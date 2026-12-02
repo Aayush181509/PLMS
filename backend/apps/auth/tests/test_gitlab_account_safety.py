@@ -117,3 +117,15 @@ class DeleteUserBlocksGitLabTest(TestCase):
         self.assertEqual(resp.status_code, 200, resp.content)
         self.assertEqual(self.fake.users[self.student.gitlab_user_id].state, "blocked")
         self.assertFalse(Identity.objects.filter(pk=self.student.pk).exists())
+
+    def test_delete_user_linked_to_admin_account_leaves_it_alone(self):
+        admin = self.fake.create_user("plms-bot@plms.invalid", "plms-bot", "Bot")
+        admin.is_admin = True
+        self.student.gitlab_user_id = admin.id
+        self.student.save()
+        resp = self.client.delete(f"/api/auth/users/{self.student.id}", **self.headers)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self.fake.users[admin.id].state, "active")
+        self.assertNotIn("block_user", self.fake.calls)
+        self.assertNotIn("revoke_all_personal_access_tokens", self.fake.calls)
+        self.assertFalse(Identity.objects.filter(pk=self.student.pk).exists())

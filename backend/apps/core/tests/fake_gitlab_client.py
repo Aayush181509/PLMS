@@ -37,6 +37,9 @@ class FakeGitLabClient:
             user.identities = [{"provider": link[0], "extern_uid": link[1]}] if link else []
         return user
 
+    def current_user_id(self):
+        return self.BOT_ID
+
     def find_user_by_id(self, user_id):
         self._tick("find_user_by_id")
         return self._out(self.users.get(user_id))

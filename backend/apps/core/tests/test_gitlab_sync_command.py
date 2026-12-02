@@ -100,3 +100,18 @@ class GitLabSyncCommandTest(TestCase):
         out = io.StringIO()
         call_command("gitlab_sync", stdout=out)
         self.assertIn("not configured", out.getvalue())
+
+    def test_leaver_linked_to_admin_account_is_not_blocked(self):
+        gone = Identity.objects.create(email="x@kings.edu.np", name="X", role="student",
+                                       org_id="kings", is_active=False, email_verified=True)
+        admin = self.fake.create_user("root@plms.invalid", "root", "Root",
+                                      provider="openid_connect", extern_uid=str(gone.id))
+        admin.is_admin = True
+        gone.gitlab_user_id = admin.id
+        gone.save()
+        call_command("gitlab_sync", stdout=io.StringIO())
+        self.assertEqual(self.fake.users[admin.id].state, "active")
+        self.assertNotIn("revoke_all_personal_access_tokens", self.fake.calls)
+        gone.refresh_from_db()
+        self.assertEqual(gone.gitlab_sync_status, "conflict")
+        self.assertIsNone(gone.gitlab_user_id)

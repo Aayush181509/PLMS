@@ -18,6 +18,9 @@ from django.core.exceptions import ImproperlyConfigured
 
 logger = logging.getLogger(__name__)
 
+# (GitLab URL, token) -> id of the account the token belongs to (plms-bot).
+_current_user_ids: dict[tuple[str, str], int] = {}
+
 # GitLab access levels
 GUEST = 10
 REPORTER = 20
@@ -385,6 +388,13 @@ class GitLabClient:
             if u.get("email", "").lower() == email.lower():
                 return _user(u)
         return None
+
+    def current_user_id(self) -> int:
+        """Id of the token's own account (plms-bot); looked up once per process."""
+        key = (self.base_url, self.token)
+        if key not in _current_user_ids:
+            _current_user_ids[key] = self._call("GET", "/user")["id"]
+        return _current_user_ids[key]
 
     def find_user_by_id(self, user_id: int) -> Optional[GitLabUser]:
         """Find a user by ID. Returns None if not found."""

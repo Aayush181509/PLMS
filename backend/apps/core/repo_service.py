@@ -147,6 +147,9 @@ def sync_members(project: core_models.Project, ensure_users: bool = False) -> No
     try:
         client = get_client()
         current = client.list_members(project.gitlab_project_id)
+        # A stored id is trusted on the request path; never let a stale link
+        # (made by older code) change the bot's own membership.
+        bot_id = client.current_user_id()
         want: dict[int, int] = {}
         levels = desired_access(project)
         for identity in Identity.objects.filter(id__in=levels):
@@ -159,6 +162,7 @@ def sync_members(project: core_models.Project, ensure_users: bool = False) -> No
             elif identity.gitlab_user_id:
                 # Transient GitLab trouble: keep the known account, never remove it.
                 want[identity.gitlab_user_id] = levels[identity.id]
+        want.pop(bot_id, None)
         for user_id, level in want.items():
             if current.get(user_id) != level:
                 _member_call(client.set_member, project, user_id, level)
@@ -167,7 +171,7 @@ def sync_members(project: core_models.Project, ensure_users: bool = False) -> No
             .values_list("gitlab_user_id", flat=True)
         )
         for user_id in current:
-            if user_id not in want and user_id in plms_users:
+            if user_id not in want and user_id in plms_users and user_id != bot_id:
                 _member_call(client.remove_member, project, user_id)
     except Exception as e:
         if _is_network_error(e):
@@ -193,7 +197,7 @@ def archive_repo(project: core_models.Project) -> None:
         client = get_client()
         current = client.list_members(project.gitlab_project_id)
         plms_users = Identity.objects.filter(gitlab_user_id__in=list(current)).values_list("gitlab_user_id", flat=True)
-        for user_id in set(plms_users):
+        for user_id in set(plms_users) - {client.current_user_id()}:
             _member_call(client.remove_member, project, user_id)
         client.archive(project.gitlab_project_id)
     except Exception:

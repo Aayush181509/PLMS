@@ -71,6 +71,13 @@ def _record(identity: Identity, status: str, error: str = "") -> None:
     ])
 
 
+def _refuse_link(identity: Identity, refusal: str) -> None:
+    """Drop a link to an account PLMS must never manage and record the conflict."""
+    logger.warning("Refusing to link identity %s: %s", identity.id, refusal)
+    identity.gitlab_user_id, identity.gitlab_username, identity.gitlab_extern_uid = None, "", ""
+    _record(identity, "conflict", refusal)
+
+
 def adoption_refusal(user: GitLabUser, sub: str) -> str:
     """Why an existing GitLab account must not be used for PLMS user `sub` ("" = safe)."""
     if user.is_admin:
@@ -98,6 +105,8 @@ def ensure_gitlab_user(identity: Identity, client=None, *, raise_network: bool =
     if not identity.email_verified:
         if identity.gitlab_user_id and not is_identity_active(identity):
             block_gitlab_user(identity)
+            if identity.gitlab_user_id is None:
+                return None  # the link was refused (admin/bot) and recorded as a conflict
         _record(identity, "pending_verification", "Email not verified; no GitLab account until it is.")
         return None
     try:
@@ -114,9 +123,7 @@ def ensure_gitlab_user(identity: Identity, client=None, *, raise_network: bool =
         # check existed (e.g. to plms-bot) stops working too.
         refusal = adoption_refusal(user, sub) if user is not None else ""
         if refusal:
-            logger.warning("Refusing to link identity %s: %s", identity.id, refusal)
-            identity.gitlab_user_id, identity.gitlab_username, identity.gitlab_extern_uid = None, "", ""
-            _record(identity, "conflict", refusal)
+            _refuse_link(identity, refusal)
             return None
         if user is None:
             user = client.create_user(
@@ -155,12 +162,21 @@ def block_gitlab_user(identity: Identity) -> bool:
 
     True when the account is blocked or there is nothing to block (no linked
     account, GitLab not configured, account already gone); False if GitLab
-    could not be reached or refused. Never raises.
+    could not be reached or refused. A link to an admin, bot or someone else's
+    account is never blocked: the link is dropped and recorded as a conflict
+    (True). Never raises.
     """
     if not identity.gitlab_user_id or not is_configured():
         return True
     try:
         client = get_client()
+        user = client.find_user_by_id(identity.gitlab_user_id)
+        if user is None:
+            return True
+        refusal = adoption_refusal(user, str(identity.id))
+        if refusal:
+            _refuse_link(identity, refusal)
+            return True
         client.block_user(identity.gitlab_user_id)
         client.revoke_all_personal_access_tokens(identity.gitlab_user_id)
         return True
