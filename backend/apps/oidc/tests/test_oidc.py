@@ -22,11 +22,6 @@ from apps.auth.tokens import create_access_token
 from apps.oidc.models import OIDCClient, OIDCKey, AuthorizationCode, OIDCToken
 
 
-# Disable GitLab sync signals for all tests
-import apps.core.signals as core_signals
-core_signals._sync_gitlab_members = lambda project: None
-
-
 def _get_auth_header(user):
     """Create a Bearer token for the given user."""
     from apps.auth.models import Session

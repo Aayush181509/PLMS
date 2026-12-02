@@ -16,7 +16,7 @@ import logging
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 
-from .models import Task, Milestone, Project, MilestoneSummary, ProjectMember, ProjectMentor
+from .models import Classroom, Task, Milestone, Project, MilestoneSummary, ProjectMember, ProjectMentor
 
 logger = logging.getLogger(__name__)
 
@@ -146,3 +146,16 @@ def project_post_save(sender, instance, **kwargs):
     """Sync GitLab membership when repo_frozen changes."""
     if getattr(instance, "_repo_frozen_changed", False):
         _sync_gitlab_members(instance)
+
+
+@receiver(pre_save, sender=Classroom)
+def classroom_pre_save(sender, instance, **kwargs):
+    old = Classroom.objects.filter(pk=instance.pk).values_list("faculty_id", flat=True).first() if instance.pk else None
+    instance._faculty_changed = instance.pk is not None and old != instance.faculty_id
+
+
+@receiver(post_save, sender=Classroom)
+def classroom_post_save(sender, instance, **kwargs):
+    if getattr(instance, "_faculty_changed", False):
+        for project in instance.projects.exclude(gitlab_project_id=None):
+            _sync_gitlab_members(project)
