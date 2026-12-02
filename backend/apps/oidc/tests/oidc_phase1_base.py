@@ -36,19 +36,6 @@ OIDC_TEST_SETTINGS = dict(
         "corsheaders.middleware.CorsMiddleware",
         "django.middleware.common.CommonMiddleware",
     ],
-    TEMPLATES=[
-        {
-            "BACKEND": "django.template.backends.django.DjangoTemplates",
-            "DIRS": ["C:/Users/Dell/bidding/plms/plms-app/backend/templates"],
-            "APP_DIRS": True,
-            "OPTIONS": {
-                "context_processors": [
-                    "django.template.context_processors.debug",
-                    "django.template.context_processors.request",
-                ],
-            },
-        },
-    ],
 )
 
 

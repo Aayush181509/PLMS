@@ -10,6 +10,10 @@ import hashlib
 from unittest.mock import patch, MagicMock
 
 from django.test import TestCase, Client, override_settings
+from pathlib import Path
+
+# backend/templates (tests -> oidc -> apps -> backend)
+TEMPLATE_DIR = str(Path(__file__).resolve().parents[3] / "templates")
 from django.urls import reverse
 from django.utils import timezone
 
@@ -54,7 +58,7 @@ def _get_auth_header(user):
     ],
     TEMPLATES=[{
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": ["C:/Users/Dell/bidding/plms/plms-app/backend/templates"],
+        "DIRS": [TEMPLATE_DIR],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -111,7 +115,7 @@ class OIDCDiscoveryTest(TestCase):
     ],
     TEMPLATES=[{
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": ["C:/Users/Dell/bidding/plms/plms-app/backend/templates"],
+        "DIRS": [TEMPLATE_DIR],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -186,7 +190,7 @@ class JWKSTest(TestCase):
     ],
     TEMPLATES=[{
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": ["C:/Users/Dell/bidding/plms/plms-app/backend/templates"],
+        "DIRS": [TEMPLATE_DIR],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -334,7 +338,7 @@ class TokenEndpointTest(TestCase):
     ],
     TEMPLATES=[{
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": ["C:/Users/Dell/bidding/plms/plms-app/backend/templates"],
+        "DIRS": [TEMPLATE_DIR],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -469,7 +473,7 @@ class UserInfoEndpointTest(TestCase):
     ],
     TEMPLATES=[{
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": ["C:/Users/Dell/bidding/plms/plms-app/backend/templates"],
+        "DIRS": [TEMPLATE_DIR],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -518,7 +522,7 @@ class LogoutEndpointTest(TestCase):
     ],
     TEMPLATES=[{
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": ["C:/Users/Dell/bidding/plms/plms-app/backend/templates"],
+        "DIRS": [TEMPLATE_DIR],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -688,7 +692,7 @@ class GitLabRepositoryProxyTest(TestCase):
     ],
     TEMPLATES=[{
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": ["C:/Users/Dell/bidding/plms/plms-app/backend/templates"],
+        "DIRS": [TEMPLATE_DIR],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -880,7 +884,7 @@ class AuthorizationEndpointTest(TestCase):
     ],
     TEMPLATES=[{
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": ["C:/Users/Dell/bidding/plms/plms-app/backend/templates"],
+        "DIRS": [TEMPLATE_DIR],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [

@@ -523,6 +523,7 @@ class AuthorizationView(View):
             html = render_to_string(
                 "oidc/auto_consent.html",
                 {"action_url": request.path, "client": client, "scope": scope},
+                request=request,
             )
             return HttpResponse(html)
 
@@ -531,6 +532,7 @@ class AuthorizationView(View):
         html = render_to_string(
             "oidc/consent.html",
             {"client": client, "scope": scope, "action_url": request.path},
+            request=request,
         )
         return HttpResponse(html)
 
@@ -545,6 +547,7 @@ class AuthorizationView(View):
                 "action_url": request.path,
                 "error": error,
             },
+            request=request,
         )
         return HttpResponse(html)
 
@@ -891,7 +894,7 @@ class LogoutView(View):
             resp = HttpResponseRedirect(f"{post_logout_redirect_uri}?{urlencode(params)}")
         else:
             from django.template.loader import render_to_string
-            html = render_to_string("oidc/logout.html")
+            html = render_to_string("oidc/logout.html", request=request)
             resp = HttpResponse(html)
         resp = _clear_idp_cookie(resp)
         return _frame_headers(resp)
