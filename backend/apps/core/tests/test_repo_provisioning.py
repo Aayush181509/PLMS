@@ -123,10 +123,18 @@ class RepoProvisioningTest(TestCase):
         self.assertEqual(levels[new_faculty.id], MAINTAINER)
 
     def test_transient_error_keeps_existing_member(self):
+        from apps.core.repo_service import ensure_gitlab_user as real_ensure
         provision(self.project)
-        self.fake.fail_with(GitLabError("bad gateway", status_code=502))
-        sync_members(self.project)
-        self.assertEqual(self._levels()[self.student.id], DEVELOPER)
+        student_id = self.student.id
+
+        def flaky(identity, client=None):
+            if identity.id == student_id:
+                return None  # transient GitLab failure for the student only
+            return real_ensure(identity, client)
+
+        with patch("apps.core.repo_service.ensure_gitlab_user", side_effect=flaky):
+            sync_members(self.project)
+        self.assertEqual(self._levels()[student_id], DEVELOPER)
 
     def test_moving_project_to_other_classroom_resyncs(self):
         provision(self.project)
