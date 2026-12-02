@@ -57,6 +57,16 @@ class RepoProvisioningTest(TestCase):
         self.assertEqual(full, f"plms/kings/{cls}/library-system-{self.project.id.hex[:6]}")
         self.assertTrue(self.project.repo_url.endswith(full))
 
+    def test_awkward_title_and_long_description_are_made_valid_for_gitlab(self):
+        self.project.title = "CareSathi \u2014 Elder Care (Team Marvels)"
+        self.project.description = "x" * 5000
+        self.project.save()
+        provision(self.project)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.repo_status, models.RepoStatus.READY)
+        name = self.fake.projects[self.project.gitlab_project_id]["name"]
+        self.assertEqual(name, "CareSathi Elder Care Team Marvels")
+
     def test_role_mapping(self):
         provision(self.project)
         levels = self._levels()

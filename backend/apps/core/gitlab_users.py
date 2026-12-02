@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 
 PROVIDER = "openid_connect"
 
+# Usernames GitLab refuses (a PLMS email like admin@... would otherwise never sync).
+RESERVED_USERNAMES = {"admin", "root", "support", "help", "api", "users", "groups", "projects", "dashboard", "explore"}
+
 
 def is_identity_active(identity: Identity) -> bool:
     return bool(identity.is_active) and identity.account_status == "ACTIVE"
@@ -29,7 +32,8 @@ def is_identity_active(identity: Identity) -> bool:
 def _base_username(identity: Identity) -> str:
     base = re.sub(r"[^a-z0-9_.-]", "", identity.email.split("@")[0].lower())
     base = base.strip("._-")[:50]
-    return base or "user"
+    base = base or "user"
+    return f"{base}-user" if base in RESERVED_USERNAMES else base
 
 
 def _unique_username(client, base: str) -> str:

@@ -1,7 +1,7 @@
 """Reconcile GitLab with PLMS: create missing repositories, fix members, block leavers.
 
 Safe to run any time (idempotent). Production: run from cron every 15 minutes:
-  */15 * * * * cd /srv/plms && docker compose exec -T backend python manage.py gitlab_sync
+  */15 * * * * cd $HOME/PLMS && docker compose exec -T backend python manage.py gitlab_sync
 """
 import logging
 

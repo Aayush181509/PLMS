@@ -124,23 +124,14 @@ docker compose -f docker-compose.yml -f docker-compose.gitlab.yml restart backen
 
 ### Management Commands
 
-After configuring the backend, provision GitLab accounts for all active PLMS users:
+After configuring the backend, create GitLab accounts and one repository per project
+(members follow PLMS roles). The command is idempotent and safe to re-run:
 
 ```bash
-# Dry run (shows what would be created)
-docker compose -f docker-compose.yml -f docker-compose.gitlab.yml exec backend python manage.py sync_gitlab_users --dry-run
-
-# Actually create accounts
-docker compose -f docker-compose.yml -f docker-compose.gitlab.yml exec backend python manage.py sync_gitlab_users
+docker compose -f docker-compose.yml -f docker-compose.gitlab.yml exec backend python manage.py gitlab_sync
 ```
 
-Then provision repositories for existing projects:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.gitlab.yml exec backend python manage.py provision_repos
-```
-
-Both commands are idempotent and safe to re-run.
+See `docs/RUNNING_AND_DEPLOYMENT.md` Part F for setup, cron and the access table.
 
 ### Break-Glass Admin Recovery
 

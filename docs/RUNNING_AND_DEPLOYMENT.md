@@ -563,3 +563,63 @@ then `docker compose up -d`. Take a backup first.
 | `access_denied: email_verified` | The PLMS account's email isn't verified. Accounts created through invites (or by an admin) are verified; self-registered ones must verify first. |
 | `/-/readiness` returns 404 | Expected — GitLab only answers health checks from its monitoring allow-list. Use `docker compose ps` (healthy) instead. |
 
+### F4. Repositories for projects
+
+Every PLMS project gets a private GitLab repository, created automatically with the
+project. Members follow PLMS roles — nobody manages GitLab permissions by hand.
+
+Layout: `plms/<organization>/<classroom>-<6 hex>/<project>-<6 hex>`
+(projects without a classroom go in `plms/<organization>/no-classroom/`).
+
+| Who in PLMS | GitLab access on the project's repo |
+|---|---|
+| Classroom faculty, faculty project owner | Maintainer |
+| Student | Developer (push) |
+| Student with `read` access, or any student when the repo is frozen | Reporter (read only) |
+| Student with `none` access | not a member |
+| Mentor | Reporter |
+| Organization admin (same organization) | Reporter, on every repo of the organization |
+| PLMS super admin | Reporter, on every repo |
+
+A person with several roles gets the highest level. Deactivated PLMS accounts lose
+all memberships and their GitLab account is blocked. No person is a GitLab instance
+admin; only `root` (break-glass) and the `plms-bot` service account are.
+
+**Setup (once per GitLab):**
+
+1. Create the service account, its token and the `plms` group. The script prints the
+   token once:
+   ```bash
+   docker compose cp deploy/gitlab-bootstrap.rb gitlab:/tmp/plms-bootstrap.rb
+   docker compose exec gitlab gitlab-rails runner /tmp/plms-bootstrap.rb
+   ```
+2. Put the printed values in `.env` (locally and on the server):
+   ```env
+   GITLAB_URL=http://gitlab
+   GITLAB_SYNC_TOKEN=<token printed by the script>
+   GITLAB_GROUP_ID=<group id printed by the script>
+   ```
+3. Apply migrations and restart the backend, then create repositories for existing
+   projects (and accounts for existing people) with the first reconcile:
+   ```bash
+   docker compose up -d backend          # backend-dev locally
+   docker compose exec backend python manage.py migrate
+   docker compose exec backend python manage.py gitlab_sync
+   ```
+   It prints `gitlab_sync: repos created=N failed=0 synced=M, users blocked=K`.
+   Running it again is safe (`created=0`).
+4. On the server, keep it reconciled — it retries failed repositories and blocks
+   leavers (`crontab -e`):
+   ```cron
+   */15 * * * * cd $HOME/PLMS && docker compose exec -T backend python manage.py gitlab_sync
+   ```
+
+Changes in PLMS (adding or removing a member, `read`/`none`, freezing, a mentor, a
+role change) reach GitLab immediately. If GitLab is down or the token is empty,
+PLMS keeps working; the cron run repairs it later.
+
+**Token renewal (every year, before it expires):** rerun the bootstrap script (step 1),
+put the new `GITLAB_SYNC_TOKEN` in `.env`, then `docker compose up -d backend`.
+
+If a project is moved to another classroom, its repository stays in the group it was
+created in (access still follows the project's current people).

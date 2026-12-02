@@ -34,6 +34,11 @@ class EnsureGitLabUserTest(TestCase):
         self.assertEqual(ident.gitlab_sync_status, "synced")
         self.assertEqual(self.fake.identities[user.id], (PROVIDER, str(ident.id)))
 
+    def test_reserved_username_gets_suffix(self):
+        ident = _identity(email="admin@kings.edu.np", role="admin")
+        user = ensure_gitlab_user(ident)
+        self.assertEqual(user.username, "admin-user")
+
     def test_is_idempotent(self):
         ident = _identity()
         first = ensure_gitlab_user(ident)

@@ -8,6 +8,7 @@ Nothing here raises: GitLab problems leave repo_status="failed" or are logged,
 and `manage.py gitlab_sync` repairs them later.
 """
 import logging
+import re
 import uuid
 
 from django.conf import settings
@@ -26,6 +27,13 @@ NO_CLASSROOM = "no-classroom"
 def _slug(text: str, ident: uuid.UUID, limit: int = 40) -> str:
     base = slugify(text)[:limit].strip("-")
     return f"{base}-{ident.hex[:6]}" if base else f"p-{ident.hex[:6]}"
+
+
+def _repo_name(title: str) -> str:
+    """GitLab names allow only letters, digits, emoji, _ . + - and spaces."""
+    name = re.sub(r"[^\w.+\- ]", " ", title)
+    name = re.sub(r"\s+", " ", name).strip(" -.+")
+    return name[:255] or "project"
 
 
 def _group(client, parent: dict, name: str, path: str) -> dict:
@@ -84,8 +92,8 @@ def provision(project: core_models.Project) -> None:
     try:
         client = get_client()
         repo = client.create_repo(
-            name=project.title, path=_slug(project.title, project.id),
-            description=project.description or "", visibility="private",
+            name=_repo_name(project.title), path=_slug(project.title, project.id),
+            description=(project.description or "")[:2000], visibility="private",
             namespace_id=namespace_for(client, project),
         )
         project.gitlab_project_id = repo.id
