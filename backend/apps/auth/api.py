@@ -1016,8 +1016,10 @@ def delete_user(request, user_id: str):
     if i.role == "admin":
         raise HttpError(403, "Cannot delete admin users.")
 
-    # Block GitLab user before deletion (non-blocking)
-    block_gitlab_user(i)
+    # Block the GitLab account first: once the identity is gone, nothing would
+    # ever block it, so refuse to delete while GitLab cannot be reached.
+    if not block_gitlab_user(i):
+        raise HttpError(503, "GitLab unavailable, try again.")
 
     i.delete()
     return {"ok": True}

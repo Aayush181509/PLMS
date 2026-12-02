@@ -167,3 +167,21 @@ class EnsureGitLabUserTest(TestCase):
         user = ensure_gitlab_user(ident)
         block_gitlab_user(ident)
         self.assertEqual(self.fake.users[user.id].state, "blocked")
+
+    def test_block_gitlab_user_reports_success(self):
+        ident = _identity()
+        ensure_gitlab_user(ident)
+        self.assertTrue(block_gitlab_user(ident))
+        self.assertTrue(block_gitlab_user(_identity()))  # no GitLab account: nothing to do
+
+    def test_block_gitlab_user_reports_failure(self):
+        ident = _identity()
+        ensure_gitlab_user(ident)
+        self.fake.fail_with(GitLabError("Network error calling GitLab: down"))
+        self.assertFalse(block_gitlab_user(ident))
+
+    def test_block_gitlab_user_missing_account_counts_as_done(self):
+        ident = _identity()
+        ensure_gitlab_user(ident)
+        self.fake.fail_with(GitLabError("404 Not found", status_code=404))
+        self.assertTrue(block_gitlab_user(ident))

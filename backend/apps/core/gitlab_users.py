@@ -147,16 +147,25 @@ def ensure_gitlab_user(identity: Identity, client=None, *, raise_network: bool =
         return None
 
 
-def block_gitlab_user(identity: Identity) -> None:
-    """Block the linked GitLab account and revoke its tokens (best effort)."""
+def block_gitlab_user(identity: Identity) -> bool:
+    """Block the linked GitLab account and revoke its tokens.
+
+    True when the account is blocked or there is nothing to block (no linked
+    account, GitLab not configured, account already gone); False if GitLab
+    could not be reached or refused. Never raises.
+    """
     if not identity.gitlab_user_id or not is_configured():
-        return
+        return True
     try:
         client = get_client()
         client.block_user(identity.gitlab_user_id)
         client.revoke_all_personal_access_tokens(identity.gitlab_user_id)
+        return True
     except Exception as e:
+        if isinstance(e, GitLabError) and e.status_code == 404:
+            return True
         logger.warning("Failed to block GitLab user for identity %s: %s", identity.id, e)
+        return False
 
 
 def linked_account_problem(identity: Identity) -> Optional[tuple[int, str]]:

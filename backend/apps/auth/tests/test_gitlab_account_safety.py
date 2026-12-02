@@ -87,3 +87,33 @@ class GitLabAfterVerificationTest(TestCase):
         called_with = mock_ensure.call_args[0][0]
         self.assertEqual(called_with.id, ident.id)
         self.assertTrue(called_with.email_verified)
+
+
+@override_settings(RATE_LIMIT_ENABLED=False, GITLAB_SYNC_TOKEN="t")
+class DeleteUserBlocksGitLabTest(TestCase):
+    def setUp(self):
+        from apps.core.tests.fake_gitlab_client import FakeGitLabClient
+        self.fake = FakeGitLabClient()
+        p = patch("apps.core.gitlab_users.get_client", return_value=self.fake)
+        p.start()
+        self.addCleanup(p.stop)
+        self.admin = Identity.objects.create(email="boss@kings.edu.np", name="A", role="admin",
+                                             email_verified=True)
+        session = Session.objects.create(identity=self.admin, expires_at=session_expiry())
+        token, _ = create_access_token(self.admin, session.id)
+        self.headers = {"HTTP_AUTHORIZATION": f"Bearer {token}"}
+        user = self.fake.create_user("s@kings.edu.np", "s", "S")
+        self.student = Identity.objects.create(email="s@kings.edu.np", name="S", role="student",
+                                               email_verified=True, gitlab_user_id=user.id)
+
+    def test_gitlab_down_refuses_delete(self):
+        self.fake.down = True
+        resp = self.client.delete(f"/api/auth/users/{self.student.id}", **self.headers)
+        self.assertEqual(resp.status_code, 503)
+        self.assertTrue(Identity.objects.filter(pk=self.student.pk).exists())
+
+    def test_delete_blocks_then_deletes(self):
+        resp = self.client.delete(f"/api/auth/users/{self.student.id}", **self.headers)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self.fake.users[self.student.gitlab_user_id].state, "blocked")
+        self.assertFalse(Identity.objects.filter(pk=self.student.pk).exists())
