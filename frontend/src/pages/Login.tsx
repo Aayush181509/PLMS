@@ -6,6 +6,13 @@ import { ApiError } from '../api/client';
 import { PasswordInput } from '../components/ui/PasswordInput';
 import { Layers, ArrowRight, AlertCircle, Clock, CheckCircle, ArrowLeft, Mail } from 'lucide-react';
 
+/** Only same-origin OIDC paths are allowed as a post-login target (no open redirect). */
+function oidcReturnTo(search: string): string | null {
+  const value = new URLSearchParams(search).get('return_to');
+  if (!value || !value.startsWith('/oidc/') || value.startsWith('//') || value.includes('\\')) return null;
+  return value;
+}
+
 export function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -39,6 +46,12 @@ export function Login() {
 
     try {
       await login(email, password);
+      const returnTo = oidcReturnTo(location.search);
+      if (returnTo) {
+        // Full page load: /oidc/* is served by the backend, not the SPA.
+        window.location.assign(returnTo);
+        return;
+      }
       navigate('/');
     } catch (err: unknown) {
       if (err instanceof ApiError) {

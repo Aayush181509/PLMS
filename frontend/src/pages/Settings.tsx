@@ -216,7 +216,7 @@ export function Settings() {
                   View Profile
                 </a>
                 <a
-                  href={`${import.meta.env.VITE_API_URL || ''}/api/core/gitlab/open?repo=dashboard`}
+                  href={getGitlabPublicUrl()}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="text-primary hover:underline flex items-center gap-1 text-sm"
