@@ -496,7 +496,12 @@ class LogoutEndpointTest(TestCase):
         self.assertIn("Logged Out", response.content.decode())
 
     def test_logout_with_post_logout_redirect(self):
-        """Logout with post_logout_redirect_uri should redirect."""
+        """Logout redirects to a post_logout_redirect_uri registered by a client."""
+        OIDCClient.objects.create(
+            name="GitLab", client_id="gitlab", client_secret="x",
+            redirect_uris=[], post_logout_redirect_uris=["http://localhost:8929"],
+            grant_types=["authorization_code"], response_types=["code"], is_active=True,
+        )
         response = self.client.post("/oidc/logout", {"post_logout_redirect_uri": "http://localhost:8929"})
         self.assertEqual(response.status_code, 302)
         self.assertEqual(response.url, "http://localhost:8929?")

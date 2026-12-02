@@ -88,3 +88,15 @@ class OidcSsoFlowTest(TestCase):
             HTTP_AUTHORIZATION="Basic " + base64.b64encode(b"gitlab:wrong").decode(),
         )
         self.assertEqual(resp.status_code, 401)
+
+    # -- Task 3: logout redirect allow-list ------------------------------------
+
+    def test_logout_redirects_to_registered_uri(self):
+        resp = Client().post("/oidc/logout", {"post_logout_redirect_uri": "http://localhost:8929"})
+        self.assertEqual(resp.status_code, 302)
+        self.assertTrue(resp["Location"].startswith("http://localhost:8929"))
+
+    def test_logout_ignores_unregistered_uri(self):
+        resp = Client().post("/oidc/logout", {"post_logout_redirect_uri": "https://evil.example"})
+        self.assertEqual(resp.status_code, 200)
+        self.assertNotIn("evil.example", resp.content.decode())

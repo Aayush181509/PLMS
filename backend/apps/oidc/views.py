@@ -887,6 +887,16 @@ class LogoutView(View):
         post_logout_redirect_uri = request.POST.get("post_logout_redirect_uri") or request.GET.get("post_logout_redirect_uri")
         state = request.POST.get("state") or request.GET.get("state")
 
+        # Only redirect to addresses registered by an active client (no open redirect).
+        if post_logout_redirect_uri:
+            allowed = {
+                uri
+                for uris in OIDCClient.objects.filter(is_active=True).values_list("post_logout_redirect_uris", flat=True)
+                for uri in (uris or [])
+            }
+            if post_logout_redirect_uri not in allowed:
+                post_logout_redirect_uri = None
+
         # Revoke IdP sessions for current user if present
         raw = request.COOKIES.get(_idp_cookie_name())
         if raw:
