@@ -10,6 +10,7 @@ import secrets
 import string
 from dataclasses import dataclass
 from typing import Optional
+from urllib.parse import quote
 
 import requests
 from django.conf import settings
@@ -88,6 +89,11 @@ class GitLabError(Exception):
         self.response_body = response_body
 
 
+def _user(u: dict) -> GitLabUser:
+    return GitLabUser(id=u["id"], username=u["username"], email=u.get("email", ""),
+                      name=u["name"], state=u["state"], web_url=u["web_url"])
+
+
 class GitLabClient:
     """Thin wrapper around GitLab REST API v4."""
 
@@ -149,15 +155,16 @@ class GitLabClient:
         *,
         description: str = "",
         visibility: str = "private",
+        namespace_id: Optional[int] = None,
     ) -> GitLabRepo:
-        """Create a new project in the configured group."""
+        """Create a project in the given namespace (defaults to the configured group)."""
         payload = {
             "name": name,
             "path": path,
             "description": description,
             "visibility": visibility,
             "initialize_with_readme": True,
-            "namespace_id": self.group_id,
+            "namespace_id": namespace_id or self.group_id,
         }
         data = self._call("POST", "/projects", json=payload)
         return GitLabRepo(
@@ -168,6 +175,23 @@ class GitLabClient:
             path=data["path"],
             full_path=data["path_with_namespace"],
         )
+
+    def get_group(self, full_path: str) -> Optional[dict]:
+        """Find a group by full path. Returns None if it does not exist."""
+        try:
+            data = self._call("GET", f"/groups/{quote(full_path, safe='')}")
+        except GitLabError as e:
+            if e.status_code == 404:
+                return None
+            raise
+        return {"id": data["id"], "full_path": data["full_path"]}
+
+    def create_group(self, name: str, path: str, parent_id: int) -> dict:
+        """Create a private subgroup under parent_id."""
+        data = self._call("POST", "/groups", json={
+            "name": name, "path": path, "parent_id": parent_id, "visibility": "private",
+        })
+        return {"id": data["id"], "full_path": data["full_path"]}
 
     def set_member(
         self,
@@ -185,16 +209,18 @@ class GitLabClient:
                 return self._call("PUT", f"{path}/{user_id}", json=payload)
             raise
 
-    def invite_email(
-        self,
-        project_id: int,
-        email: str,
-        access_level: int,
-    ) -> dict:
-        """Invite a user by email to the project."""
-        path = f"/projects/{project_id}/invitations"
-        payload = {"email": email, "access_level": access_level}
-        return self._call("POST", path, json=payload)
+    def list_members(self, project_id: int) -> dict[int, int]:
+        """Direct members only (not inherited from groups): user id -> access level."""
+        out: dict[int, int] = {}
+        page = 1
+        while True:
+            data = self._call("GET", f"/projects/{project_id}/members",
+                              params={"per_page": 100, "page": page})
+            for m in data:
+                out[m["id"]] = m["access_level"]
+            if len(data) < 100:
+                return out
+            page += 1
 
     def remove_member(self, project_id: int, user_id: int) -> None:
         """Remove a member from the project."""
@@ -338,28 +364,14 @@ class GitLabClient:
         data = self._call("GET", "/users", params={"search": email})
         for u in data:
             if u.get("email", "").lower() == email.lower():
-                return GitLabUser(
-                    id=u["id"],
-                    username=u["username"],
-                    email=u["email"],
-                    name=u["name"],
-                    state=u["state"],
-                    web_url=u["web_url"],
-                )
+                return _user(u)
         return None
 
     def find_user_by_id(self, user_id: int) -> Optional[GitLabUser]:
         """Find a user by ID. Returns None if not found."""
         try:
             data = self._call("GET", f"/users/{user_id}")
-            return GitLabUser(
-                id=data["id"],
-                username=data["username"],
-                email=data["email"],
-                name=data["name"],
-                state=data["state"],
-                web_url=data["web_url"],
-            )
+            return _user(data)
         except GitLabError as e:
             if e.status_code == 404:
                 return None
@@ -370,14 +382,7 @@ class GitLabClient:
         data = self._call("GET", "/users", params={"username": username})
         if data:
             u = data[0]
-            return GitLabUser(
-                id=u["id"],
-                username=u["username"],
-                email=u["email"],
-                name=u["name"],
-                state=u["state"],
-                web_url=u["web_url"],
-            )
+            return _user(u)
         return None
 
     def _generate_random_password(self, length: int = 32) -> str:
@@ -385,61 +390,38 @@ class GitLabClient:
         alphabet = string.ascii_letters + string.digits + "!@#$%^&*"
         return "".join(secrets.choice(alphabet) for _ in range(length))
 
-    def _generate_username_from_email(self, email: str) -> str:
-        """Generate a valid GitLab username from email local part."""
-        local_part = email.split("@")[0].lower()
-        # GitLab username: lowercase letters, digits, underscores, dots, hyphens
-        # Must start with letter or digit, 1-255 chars
-        allowed = set(string.ascii_lowercase + string.digits + "_.-")
-        username = "".join(c for c in local_part if c in allowed)
-        # Ensure starts with alphanumeric
-        if username and not username[0].isalnum():
-            username = "u" + username
-        # Truncate to reasonable length
-        username = username[:60]
-        return username or "user"
-
     def create_user(
         self,
         email: str,
         username: str,
         name: str,
+        *,
+        provider: str = "",
+        extern_uid: str = "",
     ) -> GitLabUser:
-        """Create a new user with random password, skip confirmation."""
-        password = self._generate_random_password()
+        """Create a user that signs in through PLMS (no password is ever shown)."""
         payload = {
-            "email": email,
-            "username": username,
-            "name": name,
-            "password": password,
-            "password_confirmation": password,
-            "skip_confirmation": True,
-            "force_random_password": True,
-            "can_create_group": False,
-            "projects_limit": 0,
+            "email": email, "username": username, "name": name,
+            "force_random_password": True, "skip_confirmation": True,
+            "can_create_group": False, "projects_limit": 0,
         }
-        data = self._call("POST", "/users", json=payload)
-        # Password is never logged or returned
-        return GitLabUser(
-            id=data["id"],
-            username=data["username"],
-            email=data["email"],
-            name=data["name"],
-            state=data["state"],
-            web_url=data["web_url"],
-        )
+        if provider and extern_uid:
+            payload.update(provider=provider, extern_uid=extern_uid)
+        return _user(self._call("POST", "/users", json=payload))
+
+    def find_user_by_extern_uid(self, provider: str, extern_uid: str) -> Optional[GitLabUser]:
+        """Find a user by SSO identity (provider + external uid). Returns None if not found."""
+        data = self._call("GET", "/users", params={"provider": provider, "extern_uid": extern_uid})
+        return _user(data[0]) if data else None
+
+    def link_identity(self, user_id: int, provider: str, extern_uid: str) -> None:
+        """Attach an SSO identity to an existing user."""
+        self._call("PUT", f"/users/{user_id}", json={"provider": provider, "extern_uid": extern_uid})
 
     def update_user(self, user_id: int, **kwargs) -> GitLabUser:
         """Update user attributes. Allowed: name, username, email, avatar, etc."""
         data = self._call("PUT", f"/users/{user_id}", json=kwargs)
-        return GitLabUser(
-            id=data["id"],
-            username=data["username"],
-            email=data["email"],
-            name=data["name"],
-            state=data["state"],
-            web_url=data["web_url"],
-        )
+        return _user(data)
 
     def block_user(self, user_id: int) -> None:
         """Block a user (prevents login, keeps data)."""
@@ -491,161 +473,6 @@ class GitLabClient:
                 return
             logger.warning("Failed to revoke PATs for user %d: %s", user_id, e)
             raise
-
-
-
-class FakeGitLabClient:
-    """In-memory fake GitLab client for testing.
-
-    Mimics the GitLabClient interface without network calls.
-    """
-    def __init__(self):
-        self._users = {}  # user_id -> GitLabUser
-        self._users_by_email = {}
-        self._users_by_username = {}
-        self._next_user_id = 1000
-        self._fail_next = None
-
-    def set_fail(self, error):
-        self._fail_next = error
-
-    def _check_fail(self):
-        if self._fail_next:
-            err = self._fail_next
-            self._fail_next = None
-            raise err
-
-    def find_user_by_email(self, email: str):
-        self._check_fail()
-        return self._users_by_email.get(email.lower())
-
-    def find_user_by_id(self, user_id: int):
-        self._check_fail()
-        return self._users.get(user_id)
-
-    def find_user_by_username(self, username: str):
-        self._check_fail()
-        return self._users_by_username.get(username.lower())
-
-    def create_user(self, email: str, username: str, name: str):
-        self._check_fail()
-        user_id = self._next_user_id
-        self._next_user_id += 1
-        user = GitLabUser(
-            id=user_id,
-            username=username,
-            email=email,
-            name=name,
-            state="active",
-            web_url=f"http://gitlab.localtest.me:8929/{username}",
-        )
-        self._users[user_id] = user
-        self._users_by_email[email.lower()] = user
-        self._users_by_username[username.lower()] = user
-        return user
-
-    def update_user(self, user_id: int, **kwargs):
-        self._check_fail()
-        user = self._users.get(user_id)
-        if not user:
-            raise GitLabError("User not found", status_code=404)
-        # Update fields
-        for k, v in kwargs.items():
-            if hasattr(user, k):
-                setattr(user, k, v)
-        if "username" in kwargs:
-            old_un = user.username
-            user.username = kwargs["username"]
-            self._users_by_username.pop(old_un.lower(), None)
-            self._users_by_username[user.username.lower()] = user
-        if "email" in kwargs:
-            old_em = user.email
-            user.email = kwargs["email"]
-            self._users_by_email.pop(old_em.lower(), None)
-            self._users_by_email[user.email.lower()] = user
-        return user
-
-    def block_user(self, user_id: int):
-        self._check_fail()
-        user = self._users.get(user_id)
-        if user:
-            user.state = "blocked"
-
-    def unblock_user(self, user_id: int):
-        self._check_fail()
-        user = self._users.get(user_id)
-        if user:
-            user.state = "active"
-
-    def set_user_password(self, user_id: int, password: str):
-        self._check_fail()
-        # No-op for fake
-
-    def create_personal_access_token(self, user_id: int, name: str, scopes: list[str], expires_at: str = None):
-        self._check_fail()
-        return "fake-pat-" + str(user_id)
-
-    def revoke_all_personal_access_tokens(self, user_id: int):
-        self._check_fail()
-        # No-op for fake
-        return
-
-    def create_repo(self, name: str, path: str, description: str = "", visibility: str = "private"):
-        self._check_fail()
-        return GitLabRepo(
-            id=self._next_user_id,
-            web_url=f"http://gitlab.localtest.me:8929/test/{path}",
-            ssh_url_to_repo=f"git@gitlab.localtest.me:2224/test/{path}.git",
-            http_url_to_repo=f"http://gitlab.localtest.me:8929/test/{path}.git",
-            path=path,
-            full_path=f"test/{path}",
-        )
-
-    def set_member(self, project_id: int, user_id: int, access_level: int):
-        self._check_fail()
-        return {}
-
-    def remove_member(self, project_id: int, user_id: int):
-        self._check_fail()
-
-    def list_commits(self, project_id: int, ref: str = None, per_page: int = 50):
-        self._check_fail()
-        return []
-
-    def get_repository_tree(self, project_id: int, path: str = "", ref: str = None, recursive: bool = False, per_page: int = 100):
-        self._check_fail()
-        return []
-
-    def get_file(self, project_id: int, file_path: str, ref: str = None):
-        self._check_fail()
-        return GitLabFile(
-            file_name="test.txt",
-            file_path=file_path,
-            size=10,
-            encoding="base64",
-            content="dGVzdA==",
-            content_sha256="abc",
-            ref="main",
-            blob_id="abc",
-            commit_id="abc",
-            last_commit_id="abc",
-        )
-
-    def get_file_raw(self, project_id: int, file_path: str, ref: str = None):
-        self._check_fail()
-        return b"test"
-
-    def list_branches(self, project_id: int, per_page: int = 50):
-        self._check_fail()
-        return [{"name": "main"}]
-
-    def get_default_branch(self, project_id: int):
-        self._check_fail()
-        return "main"
-
-    def archive(self, project_id: int):
-        self._check_fail()
-        return {}
 
 
 def is_configured() -> bool:
