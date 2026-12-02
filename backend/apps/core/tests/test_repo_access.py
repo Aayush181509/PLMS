@@ -35,6 +35,7 @@ def _identity(**kwargs):
         "role": "student",
         "is_active": True,
         "account_status": "ACTIVE",
+        "email_verified": True,
     }
     defaults.update(kwargs)
     return Identity.objects.create(**defaults)

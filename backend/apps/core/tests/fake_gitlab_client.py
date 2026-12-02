@@ -27,22 +27,29 @@ class FakeGitLabClient:
         return self._next
 
     # users
+    def _out(self, user):
+        """Return a user the way the admin API does: with its SSO identities."""
+        if user is not None:
+            link = self.identities.get(user.id)
+            user.identities = [{"provider": link[0], "extern_uid": link[1]}] if link else []
+        return user
+
     def find_user_by_id(self, user_id):
         self._tick("find_user_by_id")
-        return self.users.get(user_id)
+        return self._out(self.users.get(user_id))
 
     def find_user_by_email(self, email):
         self._tick("find_user_by_email")
-        return next((u for u in self.users.values() if u.email.lower() == email.lower()), None)
+        return self._out(next((u for u in self.users.values() if u.email.lower() == email.lower()), None))
 
     def find_user_by_username(self, username):
         self._tick("find_user_by_username")
-        return next((u for u in self.users.values() if u.username == username), None)
+        return self._out(next((u for u in self.users.values() if u.username == username), None))
 
     def find_user_by_extern_uid(self, provider, extern_uid):
         self._tick("find_user_by_extern_uid")
         uid = next((i for i, v in self.identities.items() if v == (provider, extern_uid)), None)
-        return self.users.get(uid)
+        return self._out(self.users.get(uid))
 
     def create_user(self, email, username, name, *, provider="", extern_uid=""):
         uid = self._tick("create_user")
@@ -51,7 +58,7 @@ class FakeGitLabClient:
         self.users[uid] = GitLabUser(uid, username, email, name, "active", f"http://gitlab/{username}")
         if provider:
             self.identities[uid] = (provider, extern_uid)
-        return self.users[uid]
+        return self._out(self.users[uid])
 
     def link_identity(self, user_id, provider, extern_uid):
         self._tick("link_identity")

@@ -18,7 +18,7 @@ from apps.auth.audit import log_security_event
 from apps.auth.auth import BearerAuth
 from apps.auth.email import send_invite_email
 from apps.auth.models import Credential, Identity, RefreshToken, Session
-from apps.core.gitlab_users import block_gitlab_user, ensure_gitlab_user
+from apps.core.gitlab_users import block_gitlab_user, ensure_gitlab_user, is_reserved_email
 from apps.core.models import Organization
 from apps.auth.permissions import get_effective_permissions
 from apps.auth.ratelimit import dual_ratelimit, ratelimit
@@ -176,6 +176,8 @@ def register(request, payload: RegisterIn):
     restricted_roles = {"admin", "organization"}
     if payload.role in restricted_roles:
         raise HttpError(403, "Self-registration is not allowed for this role. Use the invite flow.")
+    if is_reserved_email(payload.email):
+        raise HttpError(422, "This email domain cannot be used.")
 
     if Identity.objects.filter(email__iexact=payload.email).exists():
         raise HttpError(409, "An account with this email already exists.")
@@ -563,6 +565,8 @@ def _invite_identity(identity, payload: InviteIn):
     validation errors / conflicts, which callers translate into a failed row.
     """
     _validate_invite_role(identity, payload.role)
+    if is_reserved_email(payload.email):
+        raise HttpError(422, "This email domain cannot be used.")
 
     if Identity.objects.filter(email__iexact=payload.email).exists():
         raise HttpError(409, "An account with this email already exists.")
@@ -1129,6 +1133,9 @@ def verify_email(request, token: str):
     identity.email_verification_token = None
     identity.email_verification_expires_at = None
     identity.save(update_fields=["email_verified", "email_verification_token", "email_verification_expires_at", "updated_at"])
+
+    # A verified email is what makes the identity eligible for a GitLab account.
+    ensure_gitlab_user(identity)
 
     return {"message": "Email verified successfully."}
 

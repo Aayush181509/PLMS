@@ -42,7 +42,7 @@ from apps.auth.email import send_invite_email
 from apps.auth.models import Identity
 from apps.auth.permissions import get_effective_permissions, Permission
 from apps.auth.ratelimit import ratelimit
-from apps.core.gitlab_users import ensure_gitlab_user
+from apps.core.gitlab_users import ensure_gitlab_user, is_reserved_email
 from apps.core import models
 from apps.core.repo_service import provision, sync_members
 from apps.core.signals import _recalculate_milestone
@@ -1744,12 +1744,15 @@ def gitlab_status(request):
 def gitlab_create_token(request):
     """Create a Git push token for the authenticated user. Returns token ONCE."""
     from apps.auth.audit import log_security_event
-    from apps.core.gitlab_users import create_gitlab_push_token
+    from apps.core.gitlab_users import linked_account_problem, create_gitlab_push_token
 
     identity = _require_identity(request)
 
     if not identity.gitlab_user_id:
         raise HttpError(400, "No GitLab account linked. Contact your administrator.")
+    problem = linked_account_problem(identity)
+    if problem:
+        raise HttpError(*problem)
 
     token = create_gitlab_push_token(identity)
     if not token:
@@ -1769,12 +1772,15 @@ def gitlab_create_token(request):
 def gitlab_set_password(request):
     """Set a new random GitLab web password for the authenticated user. Returns password ONCE."""
     from apps.auth.audit import log_security_event
-    from apps.core.gitlab_users import set_gitlab_web_password
+    from apps.core.gitlab_users import linked_account_problem, set_gitlab_web_password
 
     identity = _require_identity(request)
 
     if not identity.gitlab_user_id:
         raise HttpError(400, "No GitLab account linked. Contact your administrator.")
+    problem = linked_account_problem(identity)
+    if problem:
+        raise HttpError(*problem)
 
     password = set_gitlab_web_password(identity)
     if not password:
@@ -1878,7 +1884,7 @@ def gitlab_open(request, repo: str):
             raise HttpError(403, "You do not have access to this project.")
     
     # Ensure GitLab user exists (lazy provision)
-    from apps.core.gitlab_users import ensure_gitlab_user
+    from apps.core.gitlab_users import ensure_gitlab_user, is_reserved_email
     gitlab_user = ensure_gitlab_user(identity)
     
     if not gitlab_user:
@@ -2042,6 +2048,8 @@ def create_organization(request, payload: OrganizationCreateIn):
         validate_email(payload.email)
     except ValidationError:
         raise HttpError(422, "Invalid email format.")
+    if is_reserved_email(payload.email):
+        raise HttpError(422, "This email domain cannot be used.")
 
     if models.Organization.objects.filter(slug__iexact=payload.slug).exists():
         raise HttpError(409, "An organization with this slug already exists.")

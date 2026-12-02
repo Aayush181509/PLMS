@@ -13,7 +13,8 @@ from apps.core.tests.fake_gitlab_client import FakeGitLabClient
 
 def _identity(role, org="kings", **kw):
     data = {"email": f"{role}{uuid.uuid4().hex[:6]}@kings.edu.np", "name": role.title(),
-            "role": role, "org_id": org, "is_active": True, "account_status": "ACTIVE"}
+            "role": role, "org_id": org, "is_active": True, "account_status": "ACTIVE",
+            "email_verified": True}
     data.update(kw)
     return Identity.objects.create(**data)
 

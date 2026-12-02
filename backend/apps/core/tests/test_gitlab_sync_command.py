@@ -19,7 +19,8 @@ class GitLabSyncCommandTest(TestCase):
             p.start()
             self.addCleanup(p.stop)
         org = models.Organization.objects.create(name="K", slug="kings", is_verified=True, firestore_id="o")
-        self.faculty = Identity.objects.create(email="f@kings.edu.np", name="F", role="faculty", org_id="kings")
+        self.faculty = Identity.objects.create(email="f@kings.edu.np", name="F", role="faculty", org_id="kings",
+                                               email_verified=True)
         self.project = models.Project.objects.create(
             org=org, owner=self.faculty, title="Old", start_date="2026-01-01",
             end_date="2026-12-31", firestore_id=str(uuid.uuid4()),
@@ -27,7 +28,7 @@ class GitLabSyncCommandTest(TestCase):
 
     def test_provisions_failed_repos_and_blocks_inactive_users(self):
         gone = Identity.objects.create(email="g@kings.edu.np", name="G", role="student",
-                                       org_id="kings", is_active=False)
+                                       org_id="kings", is_active=False, email_verified=True)
         user = self.fake.create_user(gone.email, "g", "G")
         gone.gitlab_user_id = user.id
         gone.save()
@@ -49,7 +50,8 @@ class GitLabSyncCommandTest(TestCase):
 
     def test_inactive_identity_with_missing_gitlab_user_is_not_recreated(self):
         gone = Identity.objects.create(email="h@kings.edu.np", name="H", role="student",
-                                       org_id="kings", is_active=False, gitlab_user_id=99999)
+                                       org_id="kings", is_active=False, gitlab_user_id=99999,
+                                       email_verified=True)
         before = len(self.fake.users)
         out = io.StringIO()
         call_command("gitlab_sync", stdout=out)

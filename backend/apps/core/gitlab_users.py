@@ -24,6 +24,23 @@ PROVIDER = "openid_connect"
 # Usernames GitLab refuses (a PLMS email like admin@... would otherwise never sync).
 RESERVED_USERNAMES = {"admin", "root", "support", "help", "api", "users", "groups", "projects", "dashboard", "explore"}
 
+# GitLab accounts PLMS must never take over, whatever email they carry.
+PROTECTED_USERNAMES = {"root", "plms-bot", "plms-service", "ghost", "support-bot", "alert-bot",
+                       "visual-review-bot", "automation-bot", "security-bot", "admin-bot"}
+
+# Accounts GitLab itself has switched off; PLMS never switches them back on.
+BLOCKED_LIKE_STATES = {"blocked", "deactivated", "blocked_pending_approval", "ldap_blocked"}
+
+
+# Special-use domains (RFC 6761/6762). GitLab service accounts live there
+# (plms-bot@plms.invalid), so no PLMS account may register or be invited with one.
+RESERVED_EMAIL_SUFFIXES = (".invalid", ".local", ".localhost", ".test")
+
+
+def is_reserved_email(email: str) -> bool:
+    domain = (email or "").rsplit("@", 1)[-1].strip().lower().rstrip(".")
+    return any(f".{domain}".endswith(suffix) for suffix in RESERVED_EMAIL_SUFFIXES)
+
 
 def is_identity_active(identity: Identity) -> bool:
     return bool(identity.is_active) and identity.account_status == "ACTIVE"
@@ -54,9 +71,33 @@ def _record(identity: Identity, status: str, error: str = "") -> None:
     ])
 
 
+def adoption_refusal(user: GitLabUser, sub: str) -> str:
+    """Why an existing GitLab account found by email must not be linked to `sub` ("" = safe)."""
+    if user.is_admin:
+        return f"GitLab account '{user.username}' with this email is an instance admin"
+    if user.bot:
+        return f"GitLab account '{user.username}' with this email is a bot"
+    if user.username.lower() in PROTECTED_USERNAMES:
+        return f"GitLab account '{user.username}' is reserved"
+    for ident in user.identities:
+        if ident.get("provider") == PROVIDER and str(ident.get("extern_uid")) != sub:
+            return f"GitLab account '{user.username}' is already linked to another PLMS user"
+    return ""
+
+
 def ensure_gitlab_user(identity: Identity, client=None) -> Optional[GitLabUser]:
-    """Find or create the identity's GitLab account, link SSO, match blocked state."""
+    """Find or create the identity's GitLab account, link SSO, match blocked state.
+
+    Nothing is created or linked until the identity's email is verified, and an
+    existing account found only by email is adopted only when it is a plain
+    user not linked to someone else (never an admin, bot or service account).
+    """
     if not identity.email or not is_configured():
+        return None
+    if not identity.email_verified:
+        if identity.gitlab_user_id and not is_identity_active(identity):
+            block_gitlab_user(identity)
+        _record(identity, "pending_verification", "Email not verified; no GitLab account until it is.")
         return None
     try:
         client = client or get_client()
@@ -68,6 +109,11 @@ def ensure_gitlab_user(identity: Identity, client=None) -> Optional[GitLabUser]:
             linked = user is not None  # SSO link already exists in GitLab
         if user is None:
             user = client.find_user_by_email(identity.email)
+            refusal = adoption_refusal(user, sub) if user is not None else ""
+            if refusal:
+                logger.warning("Refusing to link identity %s: %s", identity.id, refusal)
+                _record(identity, "conflict", refusal)
+                return None
         if user is None:
             user = client.create_user(
                 identity.email, _unique_username(client, _base_username(identity)),
@@ -80,7 +126,7 @@ def ensure_gitlab_user(identity: Identity, client=None) -> Optional[GitLabUser]:
         if is_identity_active(identity) and user.state == "blocked":
             client.unblock_user(user.id)
             user.state = "active"
-        elif not is_identity_active(identity) and user.state == "active":
+        elif not is_identity_active(identity) and user.state in ("active", "deactivated"):
             client.block_user(user.id)
             user.state = "blocked"
 
@@ -108,6 +154,27 @@ def block_gitlab_user(identity: Identity) -> None:
         client.revoke_all_personal_access_tokens(identity.gitlab_user_id)
     except Exception as e:
         logger.warning("Failed to block GitLab user for identity %s: %s", identity.id, e)
+
+
+def linked_account_problem(identity: Identity) -> Optional[tuple[int, str]]:
+    """(HTTP status, message) when the identity must not get credentials for its
+    linked GitLab account; None when it may."""
+    if not identity.email_verified:
+        return 403, "Verify your email address before using GitLab."
+    if not is_configured():
+        return 503, "GitLab is not configured."
+    try:
+        user = get_client().find_user_by_id(identity.gitlab_user_id)
+    except Exception as e:
+        logger.warning("GitLab lookup failed for identity %s: %s", identity.id, e)
+        return 503, "GitLab is unavailable, try again later."
+    if user is None:
+        return 400, "No GitLab account linked. Contact your administrator."
+    refusal = adoption_refusal(user, str(identity.id))
+    if refusal:
+        logger.warning("Refusing GitLab credentials for identity %s: %s", identity.id, refusal)
+        return 403, "This GitLab account cannot be managed from PLMS."
+    return None
 
 
 def create_gitlab_push_token(identity: Identity) -> Optional[str]:

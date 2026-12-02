@@ -8,7 +8,7 @@ All methods raise on error; callers should catch and handle.
 import logging
 import secrets
 import string
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import quote
 
@@ -78,6 +78,9 @@ class GitLabUser:
     name: str
     state: str
     web_url: str
+    is_admin: bool = False
+    bot: bool = False
+    identities: list = field(default_factory=list)  # [{"provider": ..., "extern_uid": ...}]
 
 
 class GitLabError(Exception):
@@ -90,8 +93,12 @@ class GitLabError(Exception):
 
 
 def _user(u: dict) -> GitLabUser:
+    # is_admin and identities are only returned to an admin token (plms-bot is one).
     return GitLabUser(id=u["id"], username=u["username"], email=u.get("email", ""),
-                      name=u["name"], state=u["state"], web_url=u["web_url"])
+                      name=u["name"], state=u["state"], web_url=u["web_url"],
+                      is_admin=bool(u.get("is_admin", False)), bot=bool(u.get("bot", False)),
+                      identities=[{"provider": i.get("provider", ""), "extern_uid": str(i.get("extern_uid", ""))}
+                                  for i in (u.get("identities") or [])])
 
 
 class GitLabClient:

@@ -11,6 +11,7 @@ from apps.auth.tokens import create_access_token, session_expiry
 from apps.core import models
 from apps.core.gitlab_client import GitLabUser
 from apps.core.gitlab_users import create_gitlab_push_token, set_gitlab_web_password
+from apps.core.tests.fake_gitlab_client import FakeGitLabClient
 
 
 def _identity(**kwargs):
@@ -20,6 +21,7 @@ def _identity(**kwargs):
         "role": "student",
         "is_active": True,
         "account_status": "ACTIVE",
+        "email_verified": True,
     }
     defaults.update(kwargs)
     return Identity.objects.create(**defaults)
@@ -31,8 +33,15 @@ def _auth_header(client, identity):
     return {"HTTP_AUTHORIZATION": f"Bearer {token}"}
 
 
+@override_settings(GITLAB_SYNC_TOKEN="t")
 class GitLabAccountEndpointsTest(TestCase):
     def setUp(self):
+        self.fake = FakeGitLabClient()
+        for uid, name in ((123, "testuser"), (456, "otheruser")):
+            self.fake.users[uid] = GitLabUser(uid, name, f"{name}@example.com", name, "active", "")
+        p = patch("apps.core.gitlab_users.get_client", return_value=self.fake)
+        p.start()
+        self.addCleanup(p.stop)
         self.client = Client()
         self.org = models.Organization.objects.create(
             name="Test Org", slug="test-org", is_verified=True, firestore_id=str(uuid.uuid4())
@@ -235,3 +244,50 @@ class GitLabAccountEndpointsTest(TestCase):
         
         # Verify mock was called twice (once per user)
         self.assertEqual(mock_create_token.call_count, 2)
+    def _link(self, gitlab_id=123):
+        self.student.gitlab_user_id = gitlab_id
+        self.student.gitlab_username = "testuser"
+        self.student.save()
+
+    @patch("apps.core.gitlab_users.set_gitlab_web_password", return_value="pw")
+    @patch("apps.core.gitlab_users.create_gitlab_push_token", return_value="glpat-x")
+    def test_unverified_identity_gets_403(self, mock_token, mock_pw):
+        self._link()
+        self.student.email_verified = False
+        self.student.save()
+        for path in ("/api/core/auth/gitlab/token", "/api/core/auth/gitlab/password"):
+            resp = self.client.post(path, **self.student_headers)
+            self.assertEqual(resp.status_code, 403, path)
+        mock_token.assert_not_called()
+        mock_pw.assert_not_called()
+
+    @patch("apps.core.gitlab_users.set_gitlab_web_password", return_value="pw")
+    @patch("apps.core.gitlab_users.create_gitlab_push_token", return_value="glpat-x")
+    def test_admin_or_bot_linked_account_gets_403(self, mock_token, mock_pw):
+        self._link()
+        for flag in ("is_admin", "bot"):
+            setattr(self.fake.users[123], flag, True)
+            for path in ("/api/core/auth/gitlab/token", "/api/core/auth/gitlab/password"):
+                cache.clear()
+                resp = self.client.post(path, **self.student_headers)
+                self.assertEqual(resp.status_code, 403, (flag, path))
+            setattr(self.fake.users[123], flag, False)
+        mock_token.assert_not_called()
+        mock_pw.assert_not_called()
+
+    @patch("apps.core.gitlab_users.create_gitlab_push_token", return_value="glpat-x")
+    def test_account_linked_to_another_sub_gets_403(self, mock_token):
+        self._link()
+        self.fake.identities[123] = ("openid_connect", str(uuid.uuid4()))
+        resp = self.client.post("/api/core/auth/gitlab/token", **self.student_headers)
+        self.assertEqual(resp.status_code, 403)
+        mock_token.assert_not_called()
+
+    @patch("apps.core.gitlab_users.create_gitlab_push_token", return_value="glpat-x")
+    def test_gitlab_down_gets_503(self, mock_token):
+        from apps.core.gitlab_client import GitLabError
+        self._link()
+        self.fake.fail_with(GitLabError("down"))
+        resp = self.client.post("/api/core/auth/gitlab/token", **self.student_headers)
+        self.assertEqual(resp.status_code, 503)
+        mock_token.assert_not_called()

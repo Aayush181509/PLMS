@@ -12,7 +12,7 @@ from apps.core.tests.fake_gitlab_client import FakeGitLabClient
 
 def _identity(**kw):
     data = {"email": f"u{uuid.uuid4().hex[:6]}@kings.edu.np", "name": "Sita Sharma",
-            "role": "student", "is_active": True, "account_status": "ACTIVE"}
+            "role": "student", "is_active": True, "account_status": "ACTIVE", "email_verified": True}
     data.update(kw)
     return Identity.objects.create(**data)
 
@@ -57,6 +57,73 @@ class EnsureGitLabUserTest(TestCase):
         user = ensure_gitlab_user(ident)
         self.assertEqual(user.id, existing.id)
         self.assertEqual(self.fake.identities[existing.id], (PROVIDER, str(ident.id)))
+
+    def test_admin_account_with_same_email_is_not_adopted(self):
+        ident = _identity(email="root@kings.edu.np")
+        admin = self.fake.create_user("root@kings.edu.np", "someadmin", "Admin")
+        admin.is_admin = True
+        self.assertIsNone(ensure_gitlab_user(ident))
+        self.assertNotIn("link_identity", self.fake.calls)
+        self.assertNotIn(admin.id, self.fake.identities)
+        ident.refresh_from_db()
+        self.assertIsNone(ident.gitlab_user_id)
+        self.assertEqual(ident.gitlab_sync_status, "conflict")
+        self.assertIn("admin", ident.gitlab_last_error)
+
+    def test_bot_account_with_same_email_is_not_adopted(self):
+        ident = _identity(email="plms-bot@kings.edu.np")
+        bot = self.fake.create_user("plms-bot@kings.edu.np", "somebot", "Bot")
+        bot.bot = True
+        self.assertIsNone(ensure_gitlab_user(ident))
+        self.assertNotIn("link_identity", self.fake.calls)
+        ident.refresh_from_db()
+        self.assertEqual(ident.gitlab_sync_status, "conflict")
+
+    def test_reserved_username_with_same_email_is_not_adopted(self):
+        ident = _identity(email="svc@kings.edu.np")
+        self.fake.create_user("svc@kings.edu.np", "plms-service", "Old service")
+        self.assertIsNone(ensure_gitlab_user(ident))
+        self.assertNotIn("link_identity", self.fake.calls)
+        ident.refresh_from_db()
+        self.assertEqual(ident.gitlab_sync_status, "conflict")
+
+    def test_account_linked_to_another_sub_is_not_adopted(self):
+        ident = _identity(email="ram@kings.edu.np")
+        other = self.fake.create_user("ram@kings.edu.np", "ram", "Ram",
+                                      provider=PROVIDER, extern_uid=str(uuid.uuid4()))
+        self.assertIsNone(ensure_gitlab_user(ident))
+        self.assertNotIn("link_identity", self.fake.calls)
+        self.assertNotEqual(self.fake.identities[other.id], (PROVIDER, str(ident.id)))
+        ident.refresh_from_db()
+        self.assertEqual(ident.gitlab_sync_status, "conflict")
+
+    def test_unverified_identity_gets_nothing(self):
+        ident = _identity(email_verified=False)
+        self.fake.create_user(ident.email, "sita", "Sita")
+        self.fake.calls.clear()
+        self.assertIsNone(ensure_gitlab_user(ident))
+        self.assertEqual(self.fake.calls, [])
+        ident.refresh_from_db()
+        self.assertIsNone(ident.gitlab_user_id)
+        self.assertEqual(ident.gitlab_sync_status, "pending_verification")
+
+    def test_gitlab_states_like_deactivated_are_not_unblocked(self):
+        ident = _identity()
+        user = ensure_gitlab_user(ident)
+        for state in ("deactivated", "blocked_pending_approval"):
+            self.fake.users[user.id].state = state
+            self.fake.calls.clear()
+            self.assertIsNotNone(ensure_gitlab_user(ident))
+            self.assertNotIn("unblock_user", self.fake.calls)
+
+    def test_inactive_identity_with_deactivated_account_is_blocked(self):
+        ident = _identity()
+        user = ensure_gitlab_user(ident)
+        self.fake.users[user.id].state = "deactivated"
+        ident.is_active = False
+        ident.save()
+        ensure_gitlab_user(ident)
+        self.assertEqual(self.fake.users[user.id].state, "blocked")
 
     def test_no_link_call_when_extern_uid_match_exists(self):
         ident = _identity()
