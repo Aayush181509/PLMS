@@ -122,6 +122,27 @@ class RepoProvisioningTest(TestCase):
         levels = self._levels()
         self.assertEqual(levels[new_faculty.id], MAINTAINER)
 
+    def test_transient_error_keeps_existing_member(self):
+        provision(self.project)
+        self.fake.fail_with(GitLabError("bad gateway", status_code=502))
+        sync_members(self.project)
+        self.assertEqual(self._levels()[self.student.id], DEVELOPER)
+
+    def test_moving_project_to_other_classroom_resyncs(self):
+        provision(self.project)
+        old_faculty = self.faculty
+        new_faculty = _identity("faculty")
+        other_owner = _identity("faculty")
+        classroom2 = models.Classroom.objects.create(
+            org=self.org, faculty=new_faculty, name="Other", firestore_id=str(uuid.uuid4()))
+        self.project.classroom = classroom2
+        self.project.owner = other_owner
+        self.project.save()
+        levels = self._levels()
+        self.assertEqual(levels[new_faculty.id], MAINTAINER)
+        self.assertEqual(levels[other_owner.id], MAINTAINER)
+        self.assertIsNone(levels[old_faculty.id])
+
     @override_settings(GITLAB_SYNC_TOKEN="")
     def test_not_configured_is_noop(self):
         provision(self.project)

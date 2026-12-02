@@ -130,20 +130,22 @@ def project_mentor_post_delete(sender, instance, **kwargs):
 
 @receiver(pre_save, sender=Project)
 def project_pre_save(sender, instance, **kwargs):
-    """Track repo_frozen changes to sync GitLab memberships."""
-    if instance.pk:
-        try:
-            old = Project.objects.get(pk=instance.pk)
-            instance._repo_frozen_changed = old.repo_frozen != instance.repo_frozen
-        except Project.DoesNotExist:
-            instance._repo_frozen_changed = False
-    else:
-        instance._repo_frozen_changed = False
+    """Track repo_frozen / classroom / owner changes to sync GitLab memberships."""
+    instance._repo_frozen_changed = False
+    if not instance._state.adding:
+        old = Project.objects.filter(pk=instance.pk).values(
+            "repo_frozen", "classroom_id", "owner_id").first()
+        if old:
+            instance._repo_frozen_changed = (
+                old["repo_frozen"] != instance.repo_frozen
+                or old["classroom_id"] != instance.classroom_id
+                or old["owner_id"] != instance.owner_id
+            )
 
 
 @receiver(post_save, sender=Project)
 def project_post_save(sender, instance, **kwargs):
-    """Sync GitLab membership when repo_frozen changes."""
+    """Sync GitLab membership when repo_frozen, classroom or owner changes."""
     if getattr(instance, "_repo_frozen_changed", False):
         _sync_gitlab_members(instance)
 
@@ -151,7 +153,7 @@ def project_post_save(sender, instance, **kwargs):
 @receiver(pre_save, sender=Classroom)
 def classroom_pre_save(sender, instance, **kwargs):
     old = Classroom.objects.filter(pk=instance.pk).values_list("faculty_id", flat=True).first() if instance.pk else None
-    instance._faculty_changed = instance.pk is not None and old != instance.faculty_id
+    instance._faculty_changed = not instance._state.adding and old != instance.faculty_id
 
 
 @receiver(post_save, sender=Classroom)

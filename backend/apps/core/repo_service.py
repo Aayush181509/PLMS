@@ -112,15 +112,25 @@ def sync_members(project: core_models.Project) -> None:
             user = ensure_gitlab_user(identity, client)
             if user is not None:
                 want[user.id] = levels[identity.id]
+            elif identity.gitlab_user_id:
+                # Transient GitLab trouble: keep the known account, never remove it.
+                want[identity.gitlab_user_id] = levels[identity.id]
         current = client.list_members(project.gitlab_project_id)
         for user_id, level in want.items():
             if current.get(user_id) != level:
-                client.set_member(project.gitlab_project_id, user_id, level)
+                try:
+                    client.set_member(project.gitlab_project_id, user_id, level)
+                except Exception:
+                    logger.exception("Failed to set member %s on project %s", user_id, project.id)
         plms_users = set(
-            Identity.objects.exclude(gitlab_user_id=None).values_list("gitlab_user_id", flat=True)
+            Identity.objects.filter(gitlab_user_id__in=list(current))
+            .values_list("gitlab_user_id", flat=True)
         )
         for user_id in current:
             if user_id not in want and user_id in plms_users:
-                client.remove_member(project.gitlab_project_id, user_id)
+                try:
+                    client.remove_member(project.gitlab_project_id, user_id)
+                except Exception:
+                    logger.exception("Failed to remove member %s from project %s", user_id, project.id)
     except Exception:
         logger.exception("Failed to sync repository members for project %s", project.id)
