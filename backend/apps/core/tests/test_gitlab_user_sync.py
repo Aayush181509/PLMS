@@ -39,6 +39,11 @@ class EnsureGitLabUserTest(TestCase):
         user = ensure_gitlab_user(ident)
         self.assertEqual(user.username, "admin-user")
 
+    def test_reserved_username_collision_gets_numeric_suffix(self):
+        ensure_gitlab_user(_identity(email="admin@a.edu.np", role="admin"))
+        user = ensure_gitlab_user(_identity(email="admin@b.edu.np", role="admin"))
+        self.assertEqual(user.username, "admin-user2")
+
     def test_is_idempotent(self):
         ident = _identity()
         first = ensure_gitlab_user(ident)

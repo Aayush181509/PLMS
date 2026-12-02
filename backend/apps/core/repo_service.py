@@ -29,16 +29,25 @@ def _slug(text: str, ident: uuid.UUID, limit: int = 40) -> str:
     return f"{base}-{ident.hex[:6]}" if base else f"p-{ident.hex[:6]}"
 
 
+def _clean_name(text: str, allowed: str, fallback: str) -> str:
+    name = re.sub(rf"[^\w{allowed} ]", " ", text)
+    name = re.sub(r"\s+", " ", name).strip(" -.+()")
+    return name[:255] or fallback
+
+
 def _repo_name(title: str) -> str:
-    """GitLab names allow only letters, digits, emoji, _ . + - and spaces."""
-    name = re.sub(r"[^\w.+\- ]", " ", title)
-    name = re.sub(r"\s+", " ", name).strip(" -.+")
-    return name[:255] or "project"
+    """GitLab project names allow letters, digits, emoji, _ . + - and spaces."""
+    return _clean_name(title, r".+\-", "project")
+
+
+def _group_name(text: str) -> str:
+    """GitLab group names allow letters, digits, emoji, _ . - ( ) and spaces."""
+    return _clean_name(text, r".()\-", "group")
 
 
 def _group(client, parent: dict, name: str, path: str) -> dict:
     full_path = f"{parent['full_path']}/{path}"
-    return client.get_group(full_path) or client.create_group(name, path, parent["id"])
+    return client.get_group(full_path) or client.create_group(_group_name(name), path, parent["id"])
 
 
 def namespace_for(client, project: core_models.Project) -> int:

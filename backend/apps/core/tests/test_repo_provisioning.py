@@ -64,8 +64,23 @@ class RepoProvisioningTest(TestCase):
         provision(self.project)
         self.project.refresh_from_db()
         self.assertEqual(self.project.repo_status, models.RepoStatus.READY)
-        name = self.fake.projects[self.project.gitlab_project_id]["name"]
-        self.assertEqual(name, "CareSathi Elder Care Team Marvels")
+        repo = self.fake.projects[self.project.gitlab_project_id]
+        self.assertEqual(repo["name"], "CareSathi Elder Care Team Marvels")
+        self.assertEqual(len(repo["description"]), 2000)
+
+    def test_group_names_are_made_valid_for_gitlab(self):
+        self.org.name = "Kings & Co"
+        self.org.save()
+        self.classroom.name = "Capstone: 2026 & AI \u2014 Lab"
+        self.classroom.save()
+        provision(self.project)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.repo_status, models.RepoStatus.READY)
+        names = [g["name"] for g in self.fake.groups.values() if "name" in g]
+        self.assertIn("Kings Co", names)
+        self.assertIn("Capstone 2026 AI Lab", names)
+        for n in names:
+            self.assertRegex(n, r"^[\w.()\- ]+$")
 
     def test_role_mapping(self):
         provision(self.project)

@@ -36,91 +36,57 @@ PLMS uses a locally hosted GitLab CE instance for repository management. PLMS cr
 
 ### Start GitLab
 
+GitLab is part of the main `docker-compose.yml` (profile `gitlab`; set `COMPOSE_PROFILES=dev,gitlab` in `.env`):
+
 ```bash
-cd database
-# Start GitLab alongside the existing stack (uses override file)
-docker compose -f docker-compose.yml -f docker-compose.gitlab.yml up -d gitlab
+docker compose up -d gitlab
 ```
 
 **First boot takes 3–5 minutes.** Wait for the health check to pass:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.gitlab.yml ps gitlab
-# STATUS should show "(healthy)"
+docker compose ps gitlab     # STATUS should show "(healthy)"
+docker compose logs -f gitlab
 ```
 
-Or tail logs:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.gitlab.yml logs -f gitlab
-```
-
-### Bootstrap GitLab (creates admin bot, token, group, disables public sign-up)
-
-Set a root password for GitLab's initial root user (used only once during bootstrap):
-
-```bash
-export GITLAB_ROOT_PASSWORD="your-secure-root-password"
-# Windows PowerShell: $env:GITLAB_ROOT_PASSWORD="your-secure-root-password"
-```
+### Bootstrap GitLab (creates the service account, token and `plms` group)
 
 Run the bootstrap script (idempotent, safe to re-run):
 
 ```bash
-# Linux/macOS/Git Bash:
-cd ..
-./scripts/gitlab_bootstrap.sh
-
-# Windows (Command Prompt):
-cd ..
-scripts\gitlab_bootstrap.bat
-
-# Windows (PowerShell):
-cd ..
-.\scripts\gitlab_bootstrap.bat
+docker compose cp deploy/gitlab-bootstrap.rb gitlab:/tmp/plms-bootstrap.rb
+docker compose exec gitlab gitlab-rails runner /tmp/plms-bootstrap.rb
 ```
 
-The script prints two values **once** to the terminal — copy them immediately:
-
-```
-=== BOOTSTRAP OUTPUT ===
-GITLAB_TOKEN=glpat-xxxxxxxxxxxxxxxxxxxx
-========================
-=== BOOTSTRAP OUTPUT ===
-GITLAB_GROUP_ID=123
-========================
-```
+It prints `GITLAB_SYNC_TOKEN=...` and `GITLAB_GROUP_ID=...` **once** — copy them immediately.
 
 ### Configure Backend
 
-Edit `backend/.env` and add the values printed by the bootstrap:
+Add the printed values to the root `.env`:
 
 ```env
-GITLAB_URL=http://gitlab:8929
-GITLAB_PUBLIC_URL=http://localhost:8929
+GITLAB_URL=http://gitlab
 GITLAB_SYNC_TOKEN=glpat-xxxxxxxxxxxxxxxxxxxx
 GITLAB_GROUP_ID=123
 ```
 
-- `GITLAB_URL` — internal Docker network URL (used by backend to call GitLab API)
-- `GITLAB_PUBLIC_URL` — user-facing URL (used for clone URLs, web links shown in UI)
-- `GITLAB_SYNC_TOKEN` — plms-service personal access token (api scope only, 90-day max expiry)
+- `GITLAB_URL` — internal Docker network URL (used by the backend to call the GitLab API)
+- `GITLAB_SYNC_TOKEN` — personal access token of the `plms-bot` service account (api scope only, 364-day expiry; rerun the bootstrap yearly)
 - `GITLAB_GROUP_ID` — numeric ID of the top-level `plms` group
 
-Restart the backend to pick up the new env vars:
+Restart the backend to pick up the new env vars, then apply migrations:
 
 ```bash
-cd database
-docker compose -f docker-compose.yml -f docker-compose.gitlab.yml restart backend
+docker compose up -d backend-dev      # backend on the server
+docker compose exec backend-dev python manage.py migrate
 ```
 
 ### What the Bootstrap Does
 
-1. Creates a dedicated service account `plms-service` (admin, skip confirmation, random password, never a human login).
-2. Creates a personal access token for `plms-service` with `api` scope only (no `sudo`), 90-day max expiry.
-3. Creates the top-level group `plms` (private visibility).
+1. Creates the service account `plms-bot` (instance admin, never a human login).
+2. Creates a personal access token for it with `api` scope only (no `sudo`), 364-day expiry.
+3. Creates the top-level private group `plms`.
 4. Disables public sign-up on GitLab.
-5. Requires admin approval for any other sign-up (defense in depth; PLMS provisions accounts via API).
 
 ### Management Commands
 
@@ -128,7 +94,7 @@ After configuring the backend, create GitLab accounts and one repository per pro
 (members follow PLMS roles). The command is idempotent and safe to re-run:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.gitlab.yml exec backend python manage.py gitlab_sync
+docker compose exec backend-dev python manage.py gitlab_sync
 ```
 
 See `docs/RUNNING_AND_DEPLOYMENT.md` Part F for setup, cron and the access table.
@@ -139,7 +105,7 @@ If OIDC SSO is broken and you cannot log in to GitLab:
 
 ```bash
 # Access GitLab Rails console
-docker compose -f docker-compose.yml -f database/docker-compose.gitlab.yml exec -T gitlab gitlab-rails console
+docker compose exec -T gitlab gitlab-rails console
 
 # Create a local admin user (bypasses OIDC)
 user = User.new(username: 'breakglass', email: 'breakglass@local', name: 'Break-glass Admin', admin: true, skip_confirmation: true, password: 'SecurePass123!', password_confirmation: 'SecurePass123!')

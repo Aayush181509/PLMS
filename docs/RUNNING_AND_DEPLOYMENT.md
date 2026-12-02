@@ -613,6 +613,7 @@ admin; only `root` (break-glass) and the `plms-bot` service account are.
    ```cron
    */15 * * * * cd $HOME/PLMS && docker compose exec -T backend python manage.py gitlab_sync
    ```
+   (adjust the path to your checkout)
 
 Changes in PLMS (adding or removing a member, `read`/`none`, freezing, a mentor, a
 role change) reach GitLab immediately. If GitLab is down or the token is empty,

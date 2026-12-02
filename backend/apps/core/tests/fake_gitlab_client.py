@@ -83,7 +83,7 @@ class FakeGitLabClient:
     def create_group(self, name, path, parent_id):
         gid = self._tick("create_group")
         parent = next(g for g in self.groups.values() if g["id"] == parent_id)
-        group = {"id": gid, "full_path": f"{parent['full_path']}/{path}"}
+        group = {"id": gid, "name": name, "full_path": f"{parent['full_path']}/{path}"}
         self.groups[group["full_path"]] = group
         return group
 
@@ -91,7 +91,7 @@ class FakeGitLabClient:
         pid = self._tick("create_repo")
         ns = next(g for g in self.groups.values() if g["id"] == namespace_id)
         full = f"{ns['full_path']}/{path}"
-        self.projects[pid] = {"id": pid, "full_path": full, "name": name}
+        self.projects[pid] = {"id": pid, "full_path": full, "name": name, "description": description}
         self.members[pid] = {self.BOT_ID: 50}
         return GitLabRepo(pid, f"http://gitlab/{full}", f"ssh://git@gitlab/{full}.git",
                           f"http://gitlab/{full}.git", path, full)
