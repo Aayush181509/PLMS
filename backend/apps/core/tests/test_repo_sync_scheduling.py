@@ -1,0 +1,135 @@
+"""Repository member sync: one deferred sync per project per transaction, fail fast."""
+import uuid
+from unittest.mock import patch
+
+from django.db import transaction
+from django.test import Client, TestCase, override_settings
+
+from apps.auth.models import Identity, Session
+from apps.auth.tokens import create_access_token, session_expiry
+from apps.core import models
+from apps.core.gitlab_client import DEVELOPER, GitLabClient
+from apps.core.repo_service import provision, sync_members
+from apps.core.tests.fake_gitlab_client import FakeGitLabClient
+
+
+def _identity(role, org="kings", **kw):
+    data = {"email": f"{role}{uuid.uuid4().hex[:6]}@kings.edu.np", "name": role.title(), "role": role,
+            "org_id": org, "is_active": True, "account_status": "ACTIVE", "email_verified": True}
+    data.update(kw)
+    return Identity.objects.create(**data)
+
+
+@override_settings(GITLAB_SYNC_TOKEN="t", GITLAB_GROUP_ID="100", RATE_LIMIT_ENABLED=False)
+class RepoSyncSchedulingTest(TestCase):
+    def setUp(self):
+        self.fake = FakeGitLabClient()
+        for target in ("apps.core.repo_service.get_client", "apps.core.gitlab_users.get_client",
+                       "apps.core.gitlab_client.get_client"):
+            p = patch(target, return_value=self.fake)
+            p.start()
+            self.addCleanup(p.stop)
+        self.org = models.Organization.objects.create(
+            name="Kings", slug="kings", is_verified=True, firestore_id=str(uuid.uuid4()))
+        self.faculty = _identity("faculty")
+        self.project = models.Project.objects.create(
+            org=self.org, owner=self.faculty, title="Lib", start_date="2026-01-01",
+            end_date="2026-12-31", firestore_id=str(uuid.uuid4()))
+        provision(self.project)
+        self.project.refresh_from_db()
+        self.students = [_identity("student") for _ in range(3)]
+        self.fake.calls.clear()
+
+    def _syncs(self):
+        return self.fake.calls.count("list_members")
+
+    def test_many_changes_in_one_transaction_sync_once_after_commit(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
+                for s in self.students:
+                    models.ProjectMember.objects.create(project=self.project, member=s, joined_at="2026-01-01")
+                models.ProjectMentor.objects.create(project=self.project, mentor=_identity("mentor"))
+                self.assertEqual(self._syncs(), 0)  # nothing inside the transaction
+        self.assertEqual(self._syncs(), 1)
+        members = self.fake.members[self.project.gitlab_project_id]
+        for s in self.students:
+            s.refresh_from_db()
+            self.assertEqual(members[s.gitlab_user_id], DEVELOPER)
+
+    def test_rolled_back_transaction_does_not_block_later_syncs(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            try:
+                with transaction.atomic():
+                    models.ProjectMember.objects.create(
+                        project=self.project, member=self.students[0], joined_at="2026-01-01")
+                    raise RuntimeError("rollback")
+            except RuntimeError:
+                pass
+            models.ProjectMember.objects.create(
+                project=self.project, member=self.students[1], joined_at="2026-01-01")
+        self.assertEqual(self._syncs(), 1)
+
+    def test_add_member_endpoint_syncs_exactly_once(self):
+        session = Session.objects.create(identity=self.faculty, expires_at=session_expiry())
+        token, _ = create_access_token(self.faculty, session.id)
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = Client().post(
+                f"/api/core/projects/{self.project.id}/members",
+                data={"member_id": str(self.students[0].id), "role": "Student"},
+                content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self._syncs(), 1)
+
+    def test_deleting_project_does_not_sync_its_members(self):
+        for s in self.students:
+            models.ProjectMember.objects.create(project=self.project, member=s, joined_at="2026-01-01")
+        self.fake.calls.clear()
+        with self.captureOnCommitCallbacks(execute=True):
+            with transaction.atomic():
+                models.ProjectMember.objects.filter(project=self.project).delete()
+                models.ProjectMentor.objects.filter(project=self.project).delete()
+                self.project.delete()
+        self.assertEqual(self._syncs(), 0)
+
+    def test_request_path_uses_stored_account_ids(self):
+        sync_members(self.project)
+        self.assertNotIn("find_user_by_id", self.fake.calls)
+        self.fake.calls.clear()
+        sync_members(self.project, ensure_users=True)
+        self.assertIn("find_user_by_id", self.fake.calls)
+
+    def test_request_path_still_creates_missing_accounts(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            models.ProjectMember.objects.create(project=self.project, member=self.students[0], joined_at="2026-01-01")
+        self.students[0].refresh_from_db()
+        self.assertIsNotNone(self.students[0].gitlab_user_id)
+
+    def test_network_error_aborts_sync_after_first_call(self):
+        for s in self.students:
+            models.ProjectMember.objects.create(project=self.project, member=s, joined_at="2026-01-01")
+        self.fake.calls.clear()
+        self.fake.down = True
+        sync_members(self.project, ensure_users=True)  # must not raise
+        self.assertEqual(len(self.fake.calls), 1)
+
+    def test_network_error_while_creating_accounts_aborts(self):
+        for s in self.students:
+            models.ProjectMember.objects.create(project=self.project, member=s, joined_at="2026-01-01")
+        self.fake.calls.clear()
+        real_list = self.fake.list_members
+
+        def list_then_down(project_id):
+            out = real_list(project_id)
+            self.fake.down = True
+            return out
+
+        with patch.object(self.fake, "list_members", side_effect=list_then_down):
+            sync_members(self.project)
+        # list_members, then one failed account lookup, then stop.
+        self.assertEqual(len(self.fake.calls), 2)
+
+
+@override_settings(GITLAB_URL="http://gitlab", GITLAB_SYNC_TOKEN="t")
+class ClientTimeoutTest(TestCase):
+    def test_connect_timeout_is_short(self):
+        self.assertEqual(GitLabClient().timeout, (3, 15))

@@ -71,10 +71,10 @@ class GitLabSyncCommandTest(TestCase):
             repo_status=models.RepoStatus.FAILED)
         from apps.core.repo_service import provision as real_provision
 
-        def flaky(project):
+        def flaky(project, **kw):
             if project.pk == self.project.pk:
                 raise RuntimeError("boom")
-            return real_provision(project)
+            return real_provision(project, **kw)
 
         out = io.StringIO()
         with patch("apps.core.management.commands.gitlab_sync.provision", side_effect=flaky):

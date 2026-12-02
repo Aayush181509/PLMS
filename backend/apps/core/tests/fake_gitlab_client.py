@@ -14,12 +14,15 @@ class FakeGitLabClient:
         self.calls: list[str] = []
         self._next = 1000
         self._fail = None
+        self.down = False  # every call fails like a network outage
 
     def fail_with(self, error: Exception):
         self._fail = error
 
     def _tick(self, name):
         self.calls.append(name)
+        if self.down:
+            raise GitLabError("Network error calling GitLab: down")
         if self._fail:
             err, self._fail = self._fail, None
             raise err

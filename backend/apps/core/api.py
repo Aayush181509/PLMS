@@ -44,7 +44,7 @@ from apps.auth.permissions import get_effective_permissions, Permission
 from apps.auth.ratelimit import ratelimit
 from apps.core.gitlab_users import ensure_gitlab_user, is_reserved_email
 from apps.core import models
-from apps.core.repo_service import provision, sync_members
+from apps.core.repo_service import provision
 from apps.core.signals import _recalculate_milestone
 
 
@@ -1403,7 +1403,6 @@ def add_project_member(request, project_id: str, payload: ProjectMemberIn):
     )
     if not created:
         raise HttpError(409, "Member already assigned.")
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1417,7 +1416,6 @@ def remove_project_member(request, project_id: str, member_id: str):
     deleted, _ = models.ProjectMember.objects.filter(project=p, member_id=member_id).delete()
     if not deleted:
         raise HttpError(404, "Member not found in this project.")
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1443,7 +1441,6 @@ def add_project_mentor(request, project_id: str, payload: ProjectMentorIn):
     )
     if not created:
         raise HttpError(409, "Mentor already assigned.")
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1457,7 +1454,6 @@ def remove_project_mentor(request, project_id: str, mentor_id: str):
     deleted, _ = models.ProjectMentor.objects.filter(project=p, mentor_id=mentor_id).delete()
     if not deleted:
         raise HttpError(404, "Mentor not found in this project.")
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1672,7 +1668,6 @@ def set_repo_access(request, project_id: str, member_id: str, payload: RepoAcces
             "access": payload.access,
         },
     )
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1694,7 +1689,6 @@ def freeze_repo(request, project_id: str):
             "repo_frozen": p.repo_frozen,
         },
     )
-    sync_members(p)
     return _serialize_project(p)
 
 

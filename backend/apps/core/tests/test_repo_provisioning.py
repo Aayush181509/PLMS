@@ -40,8 +40,11 @@ class RepoProvisioningTest(TestCase):
         self.project = models.Project.objects.create(
             org=self.org, classroom=self.classroom, owner=self.faculty, title="Library System",
             start_date="2026-01-01", end_date="2026-12-31", firestore_id=str(uuid.uuid4()))
-        models.ProjectMember.objects.create(project=self.project, member=self.student, joined_at="2026-01-01")
-        models.ProjectMentor.objects.create(project=self.project, mentor=self.mentor)
+        # Member signals defer a sync to commit; run them now (no repo yet, so a no-op)
+        # so later changes in a test schedule their own.
+        with self.captureOnCommitCallbacks(execute=True):
+            models.ProjectMember.objects.create(project=self.project, member=self.student, joined_at="2026-01-01")
+            models.ProjectMentor.objects.create(project=self.project, mentor=self.mentor)
 
     def _levels(self):
         self.project.refresh_from_db()
@@ -144,7 +147,8 @@ class RepoProvisioningTest(TestCase):
         provision(self.project)
         new_faculty = _identity("faculty")
         self.classroom.faculty = new_faculty
-        self.classroom.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.classroom.save()
         levels = self._levels()
         self.assertEqual(levels[new_faculty.id], MAINTAINER)
 
@@ -153,13 +157,13 @@ class RepoProvisioningTest(TestCase):
         provision(self.project)
         student_id = self.student.id
 
-        def flaky(identity, client=None):
+        def flaky(identity, client=None, **kw):
             if identity.id == student_id:
                 return None  # transient GitLab failure for the student only
-            return real_ensure(identity, client)
+            return real_ensure(identity, client, **kw)
 
         with patch("apps.core.repo_service.ensure_gitlab_user", side_effect=flaky):
-            sync_members(self.project)
+            sync_members(self.project, ensure_users=True)
         self.assertEqual(self._levels()[student_id], DEVELOPER)
 
     def test_moving_project_to_other_classroom_resyncs(self):
@@ -171,7 +175,8 @@ class RepoProvisioningTest(TestCase):
             org=self.org, faculty=new_faculty, name="Other", firestore_id=str(uuid.uuid4()))
         self.project.classroom = classroom2
         self.project.owner = other_owner
-        self.project.save()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.project.save()
         levels = self._levels()
         self.assertEqual(levels[new_faculty.id], MAINTAINER)
         self.assertEqual(levels[other_owner.id], MAINTAINER)

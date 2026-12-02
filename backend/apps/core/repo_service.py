@@ -16,7 +16,7 @@ from django.utils.text import slugify
 
 from apps.auth.models import Identity
 from apps.core import models as core_models
-from apps.core.gitlab_client import DEVELOPER, MAINTAINER, REPORTER, get_client, is_configured
+from apps.core.gitlab_client import DEVELOPER, MAINTAINER, REPORTER, GitLabError, get_client, is_configured
 from apps.core.gitlab_users import ensure_gitlab_user, is_identity_active
 
 logger = logging.getLogger(__name__)
@@ -89,12 +89,12 @@ def desired_access(project: core_models.Project) -> dict:
     return levels
 
 
-def provision(project: core_models.Project) -> None:
+def provision(project: core_models.Project, ensure_users: bool = False) -> None:
     """Create the project's repository if it has none, then sync members."""
     if not is_configured():
         return
     if project.gitlab_project_id:
-        sync_members(project)
+        sync_members(project, ensure_users=ensure_users)
         return
     project.repo_status = core_models.RepoStatus.PENDING
     project.save(update_fields=["repo_status", "updated_at"])
@@ -114,40 +114,60 @@ def provision(project: core_models.Project) -> None:
         project.repo_status = core_models.RepoStatus.FAILED
         project.save(update_fields=["repo_status", "updated_at"])
         return
-    sync_members(project)
+    sync_members(project, ensure_users=ensure_users)
 
 
-def sync_members(project: core_models.Project) -> None:
-    """Make the repository's direct members exactly match desired_access()."""
+def _is_network_error(exc: Exception) -> bool:
+    return isinstance(exc, GitLabError) and exc.status_code == 0
+
+
+def sync_members(project: core_models.Project, ensure_users: bool = False) -> None:
+    """Make the repository's direct members exactly match desired_access().
+
+    ensure_users=False (request path): identities that already have a GitLab
+    account are used as stored; only identities without one get an account.
+    ensure_users=True (`gitlab_sync`): every account is re-checked and its
+    blocked state corrected. A network error stops the sync at once; the next
+    change or the next `gitlab_sync` run finishes the job.
+    """
     if not project.gitlab_project_id or not is_configured():
         return
     try:
         client = get_client()
+        current = client.list_members(project.gitlab_project_id)
         want: dict[int, int] = {}
         levels = desired_access(project)
         for identity in Identity.objects.filter(id__in=levels):
-            user = ensure_gitlab_user(identity, client)
+            if identity.gitlab_user_id and not ensure_users:
+                want[identity.gitlab_user_id] = levels[identity.id]
+                continue
+            user = ensure_gitlab_user(identity, client, raise_network=True)
             if user is not None:
                 want[user.id] = levels[identity.id]
             elif identity.gitlab_user_id:
                 # Transient GitLab trouble: keep the known account, never remove it.
                 want[identity.gitlab_user_id] = levels[identity.id]
-        current = client.list_members(project.gitlab_project_id)
         for user_id, level in want.items():
             if current.get(user_id) != level:
-                try:
-                    client.set_member(project.gitlab_project_id, user_id, level)
-                except Exception:
-                    logger.exception("Failed to set member %s on project %s", user_id, project.id)
+                _member_call(client.set_member, project, user_id, level)
         plms_users = set(
             Identity.objects.filter(gitlab_user_id__in=list(current))
             .values_list("gitlab_user_id", flat=True)
         )
         for user_id in current:
             if user_id not in want and user_id in plms_users:
-                try:
-                    client.remove_member(project.gitlab_project_id, user_id)
-                except Exception:
-                    logger.exception("Failed to remove member %s from project %s", user_id, project.id)
-    except Exception:
-        logger.exception("Failed to sync repository members for project %s", project.id)
+                _member_call(client.remove_member, project, user_id)
+    except Exception as e:
+        if _is_network_error(e):
+            logger.warning("GitLab unreachable; member sync for project %s stopped: %s", project.id, e)
+        else:
+            logger.exception("Failed to sync repository members for project %s", project.id)
+
+
+def _member_call(fn, project, *args) -> None:
+    try:
+        fn(project.gitlab_project_id, *args)
+    except Exception as e:
+        if _is_network_error(e):
+            raise
+        logger.exception("GitLab member update %s%s failed for project %s", fn.__name__, args, project.id)

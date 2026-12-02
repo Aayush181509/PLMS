@@ -1,7 +1,7 @@
 """
 GitLab API client for repository and user management.
 
-Uses PRIVATE-TOKEN authentication with a 15s timeout.
+Uses PRIVATE-TOKEN authentication with a 3s connect / 15s read timeout.
 All methods raise on error; callers should catch and handle.
 """
 
@@ -113,7 +113,7 @@ class GitLabClient:
                 "Run deploy/gitlab-bootstrap.rb to get the plms-bot token (scope 'api')."
             )
         self.group_id = settings.GITLAB_GROUP_ID or ""
-        self.timeout = 15
+        self.timeout = (3, 15)  # (connect, read): an unreachable GitLab fails in 3s
         self.session = requests.Session()
         self.session.headers.update({
             "PRIVATE-TOKEN": self.token,

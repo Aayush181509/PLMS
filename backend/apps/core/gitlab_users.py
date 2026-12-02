@@ -85,12 +85,13 @@ def adoption_refusal(user: GitLabUser, sub: str) -> str:
     return ""
 
 
-def ensure_gitlab_user(identity: Identity, client=None) -> Optional[GitLabUser]:
+def ensure_gitlab_user(identity: Identity, client=None, *, raise_network: bool = False) -> Optional[GitLabUser]:
     """Find or create the identity's GitLab account, link SSO, match blocked state.
 
     Nothing is created or linked until the identity's email is verified, and an
     existing account found only by email is adopted only when it is a plain
     user not linked to someone else (never an admin, bot or service account).
+    Never raises, except a network error when raise_network=True.
     """
     if not identity.email or not is_configured():
         return None
@@ -141,6 +142,8 @@ def ensure_gitlab_user(identity: Identity, client=None) -> Optional[GitLabUser]:
             _record(identity, "failed", str(e))
         except Exception:
             logger.exception("Could not record GitLab sync failure for identity %s", identity.id)
+        if raise_network and isinstance(e, GitLabError) and e.status_code == 0:
+            raise  # caller (a member sync) stops instead of waiting on every identity
         return None
 
 

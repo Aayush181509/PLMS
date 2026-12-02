@@ -13,6 +13,7 @@ change or when repo_frozen/repo_access changes.
 
 import logging
 
+from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 
@@ -67,15 +68,49 @@ def _cascade_from_task(task: Task) -> None:
     _recalculate_project_progress(task.project)
 
 
-def _sync_gitlab_members(project: Project) -> None:
-    """Sync GitLab project memberships with PLMS project members/mentors."""
-    if not project.gitlab_project_id:
-        return
+def _run_scheduled_sync(project_id) -> None:
+    project = Project.objects.select_related("org", "classroom", "owner").filter(pk=project_id).first()
+    if project is None or not project.gitlab_project_id:
+        return  # deleted in the same transaction, or no repository yet
     try:
         from apps.core.repo_service import sync_members
         sync_members(project)
     except Exception:
-        logger.exception("Failed to sync GitLab members for project %s", project.id)
+        logger.exception("Failed to sync GitLab members for project %s", project_id)
+
+
+class _PendingGitLabSync:
+    """on_commit callback for one project; `done` once it has run."""
+
+    def __init__(self, project_id):
+        self.project_id = project_id
+        self.done = False
+
+    def __call__(self):
+        self.done = True
+        _run_scheduled_sync(self.project_id)
+
+
+def schedule_gitlab_sync(project_id) -> None:
+    """Sync the project's repository members once the current transaction commits.
+
+    Any number of changes to one project inside a transaction produce a single
+    sync. A rolled-back transaction drops its pending syncs (Django discards
+    the on_commit callbacks). Outside a transaction it runs immediately.
+    """
+    if project_id is None:
+        return
+    connection = transaction.get_connection()
+    if connection.in_atomic_block:
+        for _sids, func, *_rest in connection.run_on_commit:
+            if isinstance(func, _PendingGitLabSync) and func.project_id == project_id and not func.done:
+                return
+    transaction.on_commit(_PendingGitLabSync(project_id))
+
+
+def _sync_gitlab_members(project: Project) -> None:
+    if project.gitlab_project_id:
+        schedule_gitlab_sync(project.pk)
 
 
 # ---------------------------------------------------------------------------
@@ -107,25 +142,25 @@ def milestone_summary_post_delete(sender, instance, **kwargs):
 @receiver(post_save, sender=ProjectMember)
 def project_member_post_save(sender, instance, **kwargs):
     """Sync GitLab membership when a project member is added/updated."""
-    _sync_gitlab_members(instance.project)
+    schedule_gitlab_sync(instance.project_id)
 
 
 @receiver(post_delete, sender=ProjectMember)
 def project_member_post_delete(sender, instance, **kwargs):
     """Sync GitLab membership when a project member is removed."""
-    _sync_gitlab_members(instance.project)
+    schedule_gitlab_sync(instance.project_id)
 
 
 @receiver(post_save, sender=ProjectMentor)
 def project_mentor_post_save(sender, instance, **kwargs):
     """Sync GitLab membership when a project mentor is added/updated."""
-    _sync_gitlab_members(instance.project)
+    schedule_gitlab_sync(instance.project_id)
 
 
 @receiver(post_delete, sender=ProjectMentor)
 def project_mentor_post_delete(sender, instance, **kwargs):
     """Sync GitLab membership when a project mentor is removed."""
-    _sync_gitlab_members(instance.project)
+    schedule_gitlab_sync(instance.project_id)
 
 
 @receiver(pre_save, sender=Project)
@@ -159,5 +194,5 @@ def classroom_pre_save(sender, instance, **kwargs):
 @receiver(post_save, sender=Classroom)
 def classroom_post_save(sender, instance, **kwargs):
     if getattr(instance, "_faculty_changed", False):
-        for project in instance.projects.exclude(gitlab_project_id=None):
-            _sync_gitlab_members(project)
+        for project_id in instance.projects.exclude(gitlab_project_id=None).values_list("pk", flat=True):
+            schedule_gitlab_sync(project_id)

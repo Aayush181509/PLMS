@@ -196,21 +196,23 @@ class RepoAccessTest(TestCase):
                 {"member_id": str(self.student1.id), "role": "Student", "department": "CS"}
             ],
         }
-        resp = self.client.post(
-            "/api/core/projects",
-            data=payload,
-            content_type="application/json",
-            **self.faculty_headers,
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.post(
+                "/api/core/projects",
+                data=payload,
+                content_type="application/json",
+                **self.faculty_headers,
+            )
         project_id = resp.json()["id"]
 
-        # Change student access to read
-        resp = self.client.put(
-            f"/api/core/projects/{project_id}/repo/access/{self.student1.id}",
-            data={"access": "read"},
-            content_type="application/json",
-            **self.faculty_headers,
-        )
+        # Change student access to read (the member sync runs after commit)
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = self.client.put(
+                f"/api/core/projects/{project_id}/repo/access/{self.student1.id}",
+                data={"access": "read"},
+                content_type="application/json",
+                **self.faculty_headers,
+            )
         self.assertEqual(resp.status_code, 200)
         member = resp.json()["team_members"][0]
         self.assertEqual(member["repo_access"], "read")

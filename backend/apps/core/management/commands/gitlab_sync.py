@@ -29,10 +29,10 @@ class Command(BaseCommand):
         for project in projects:
             try:
                 if project.gitlab_project_id:
-                    sync_members(project)
+                    sync_members(project, ensure_users=True)
                     synced += 1
                     continue
-                provision(project)
+                provision(project, ensure_users=True)
                 if project.repo_status == models.RepoStatus.READY:
                     created += 1
                 else:
