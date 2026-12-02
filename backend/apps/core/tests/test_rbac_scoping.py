@@ -201,6 +201,28 @@ class ClassroomAndTemplateScopingTest(TestCase):
         )
         self.assertEqual(res.status_code, 403)
 
+    def test_faculty_mentor_sees_but_cannot_manage_other_faculty_classroom(self):
+        project = _project(self.org_a, self.faculty_a)
+        project.classroom = self.classroom
+        project.save()
+        models.ProjectMentor.objects.create(project=project, mentor=self.other_faculty_a)
+        h = _headers(self.other_faculty_a)
+        # Mentoring a project makes it and its classroom visible...
+        res = self.client.get("/api/core/projects", **h)
+        self.assertEqual(res.status_code, 200)
+        self.assertIn(str(project.id), [str(p["id"]) for p in res.json()])
+        self.assertEqual(self.client.get(f"/api/core/classrooms/{self.classroom.id}", **h).status_code, 200)
+        # ...but does not grant enrollment management of that classroom.
+        self.assertEqual(
+            self.client.get(f"/api/core/classrooms/{self.classroom.id}/students/available", **h).status_code, 403
+        )
+        student = _identity(role="student", org_id="org-a")
+        res = self.client.post(
+            f"/api/core/classrooms/{self.classroom.id}/enroll",
+            data={"student_id": str(student.id)}, content_type="application/json", **h,
+        )
+        self.assertEqual(res.status_code, 403)
+
     def test_cannot_enroll_student_from_other_org(self):
         res = self.client.post(
             f"/api/core/classrooms/{self.classroom.id}/enroll",
