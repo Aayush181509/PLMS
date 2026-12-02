@@ -442,7 +442,7 @@ class InviteEmailFlowTest(TestCase):
         self.assertTrue(Identity.objects.get(email="direct@example.com").email_verified)
 
 
-@override_settings(GITLAB_SYNC_TOKEN="test-sync-token")
+@override_settings(GITLAB_SYNC_TOKEN="")
 class LogoutRevocationTest(TestCase):
     """Tests for logout and session revocation flows."""
     

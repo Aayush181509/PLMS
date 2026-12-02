@@ -110,7 +110,7 @@ class GitLabClient:
         if not self.token:
             raise ImproperlyConfigured(
                 "GITLAB_SYNC_TOKEN must be set in settings. "
-                "This token must have 'api' scope only (no sudo), 90-day max expiry."
+                "Run deploy/gitlab-bootstrap.rb to get the plms-bot token (scope 'api')."
             )
         self.group_id = settings.GITLAB_GROUP_ID or ""
         self.timeout = 15

@@ -165,11 +165,17 @@ GITLAB_PUBLIC_URL = (
     or os.environ.get("GITLAB_EXTERNAL_URL")
     or "http://localhost:8929"
 )
-# Dedicated service account token (scope `api` only, no `sudo`), 90-day max expiry.
-# REQUIRED: Must be set in production. Used for all GitLab API calls (user sync, repo provisioning, etc.)
+# plms-bot token (scope `api`, 364-day expiry), printed by deploy/gitlab-bootstrap.rb.
+# Empty = GitLab integration off (PLMS keeps working without repos or account sync).
 GITLAB_SYNC_TOKEN = os.environ.get("GITLAB_SYNC_TOKEN", "")
 GITLAB_GROUP_ID = os.environ.get("GITLAB_GROUP_ID", "")
-GITLAB_SYNC_ENABLED = os.environ.get("GITLAB_SYNC_ENABLED", "True") == "True"
+
+if "test" in sys.argv:
+    # The dev container carries the live token in its environment; tests must
+    # never see it. They use FakeGitLabClient, and outgoing HTTP is refused.
+    GITLAB_SYNC_TOKEN = ""
+    GITLAB_URL = "http://gitlab.invalid"
+    TEST_RUNNER = "config.test_runner.NoNetworkTestRunner"
 
 # ---------------------------------------------------------------------------
 # Invite token expiry (hours)
