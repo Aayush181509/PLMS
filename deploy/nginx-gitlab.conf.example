@@ -1,0 +1,46 @@
+# GitLab site for the server's own nginx — https://git.kingscollege.edu.np
+#
+# Cloudflare: A record "git" -> 103.235.196.92 (Proxied). The origin certificate
+# must cover git.kingscollege.edu.np — e.g. create one Cloudflare origin
+# certificate for both module.kingscollege.edu.np and git.kingscollege.edu.np
+# and point both sites at it.
+#
+# Install (needs the shared snippet from deploy/nginx-cloudflare-real-ip.conf.example):
+#   sudo cp deploy/nginx-gitlab.conf.example /etc/nginx/sites-available/gitlab
+#   sudo ln -s /etc/nginx/sites-available/gitlab /etc/nginx/sites-enabled/gitlab
+#   sudo nginx -t && sudo systemctl reload nginx
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name git.kingscollege.edu.np;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl http2;
+    listen [::]:443 ssl http2;
+    server_name git.kingscollege.edu.np;
+
+    ssl_certificate     /etc/ssl/cloudflare/git.kingscollege.edu.np.pem;
+    ssl_certificate_key /etc/ssl/cloudflare/git.kingscollege.edu.np.key;
+
+    include /etc/nginx/snippets/cloudflare-real-ip.conf;
+
+    # Pushes over HTTPS (Cloudflare caps request bodies at 100 MB on the free plan)
+    client_max_body_size 512m;
+    proxy_read_timeout 300;
+
+    location / {
+        proxy_pass http://127.0.0.1:8929;   # GITLAB_HTTP_PORT in .env
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header X-Real-IP $remote_addr;
+        # Only the verified visitor IP (client-supplied values are dropped)
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-Ssl on;
+    }
+}
