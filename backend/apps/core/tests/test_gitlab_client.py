@@ -52,3 +52,21 @@ class GitLabClientTest(SimpleTestCase):
         with patch("requests.Session.request", return_value=_resp(201, repo)) as req:
             GitLabClient().create_repo("P", "p", namespace_id=42)
         self.assertEqual(req.call_args.kwargs["json"]["namespace_id"], 42)
+
+    def test_get_project_encodes_path_and_404_is_none(self):
+        repo = {"id": 5, "web_url": "w", "ssh_url_to_repo": "s", "http_url_to_repo": "h",
+                "path": "p", "path_with_namespace": "plms/k/c/p"}
+        with patch("requests.Session.request", return_value=_resp(200, repo)) as req:
+            self.assertEqual(GitLabClient().get_project("plms/k/c/p").id, 5)
+        self.assertTrue(req.call_args.args[1].endswith("/api/v4/projects/plms%2Fk%2Fc%2Fp"))
+        with patch("requests.Session.request", return_value=_resp(404)):
+            self.assertIsNone(GitLabClient().get_project("plms/k/c/p"))
+
+    def test_user_carries_admin_bot_and_identities(self):
+        data = dict(USER, is_admin=True, bot=True,
+                    identities=[{"provider": "openid_connect", "extern_uid": "abc", "saml_provider_id": None}])
+        with patch("requests.Session.request", return_value=_resp(200, data)):
+            user = GitLabClient().find_user_by_id(7)
+        self.assertTrue(user.is_admin)
+        self.assertTrue(user.bot)
+        self.assertEqual(user.identities, [{"provider": "openid_connect", "extern_uid": "abc"}])

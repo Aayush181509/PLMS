@@ -50,7 +50,8 @@ def _group(client, parent: dict, name: str, path: str) -> dict:
     return client.get_group(full_path) or client.create_group(_group_name(name), path, parent["id"])
 
 
-def namespace_for(client, project: core_models.Project) -> int:
+def namespace_for(client, project: core_models.Project) -> dict:
+    """The project's leaf group ({"id", "full_path"}), created if missing."""
     root = client.get_group("plms")
     if root is None:
         raise RuntimeError("GitLab group 'plms' missing - run deploy/gitlab-bootstrap.rb")
@@ -60,7 +61,7 @@ def namespace_for(client, project: core_models.Project) -> int:
         leaf = _group(client, org, c.name, _slug(c.name, c.id, 50))
     else:
         leaf = _group(client, org, "No classroom", NO_CLASSROOM)
-    return leaf["id"]
+    return leaf
 
 
 def desired_access(project: core_models.Project) -> dict:
@@ -100,11 +101,22 @@ def provision(project: core_models.Project, ensure_users: bool = False) -> None:
     project.save(update_fields=["repo_status", "updated_at"])
     try:
         client = get_client()
-        repo = client.create_repo(
-            name=_repo_name(project.title), path=_slug(project.title, project.id),
-            description=(project.description or "")[:2000], visibility="private",
-            namespace_id=namespace_for(client, project),
-        )
+        group = namespace_for(client, project)
+        path = _slug(project.title, project.id)
+        full_path = f"{group['full_path']}/{path}"
+        # Adopt a repository left by an earlier attempt (e.g. a create that timed out).
+        repo = client.get_project(full_path)
+        if repo is None:
+            try:
+                repo = client.create_repo(
+                    name=_repo_name(project.title), path=path,
+                    description=(project.description or "")[:2000], visibility="private",
+                    namespace_id=group["id"],
+                )
+            except Exception:
+                repo = client.get_project(full_path)
+                if repo is None:
+                    raise
         project.gitlab_project_id = repo.id
         project.repo_url = repo.web_url
         project.repo_status = core_models.RepoStatus.READY

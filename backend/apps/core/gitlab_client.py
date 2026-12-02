@@ -101,6 +101,17 @@ def _user(u: dict) -> GitLabUser:
                                   for i in (u.get("identities") or [])])
 
 
+def _repo(data: dict) -> GitLabRepo:
+    return GitLabRepo(
+        id=data["id"],
+        web_url=data["web_url"],
+        ssh_url_to_repo=data["ssh_url_to_repo"],
+        http_url_to_repo=data["http_url_to_repo"],
+        path=data["path"],
+        full_path=data["path_with_namespace"],
+    )
+
+
 class GitLabClient:
     """Thin wrapper around GitLab REST API v4."""
 
@@ -173,15 +184,16 @@ class GitLabClient:
             "initialize_with_readme": True,
             "namespace_id": namespace_id or self.group_id,
         }
-        data = self._call("POST", "/projects", json=payload)
-        return GitLabRepo(
-            id=data["id"],
-            web_url=data["web_url"],
-            ssh_url_to_repo=data["ssh_url_to_repo"],
-            http_url_to_repo=data["http_url_to_repo"],
-            path=data["path"],
-            full_path=data["path_with_namespace"],
-        )
+        return _repo(self._call("POST", "/projects", json=payload))
+
+    def get_project(self, full_path: str) -> Optional[GitLabRepo]:
+        """Find a project by full path (e.g. plms/org/class/name). None if it does not exist."""
+        try:
+            return _repo(self._call("GET", f"/projects/{quote(full_path, safe='')}"))
+        except GitLabError as e:
+            if e.status_code == 404:
+                return None
+            raise
 
     def get_group(self, full_path: str) -> Optional[dict]:
         """Find a group by full path. Returns None if it does not exist."""

@@ -182,6 +182,40 @@ class RepoProvisioningTest(TestCase):
         self.assertEqual(levels[other_owner.id], MAINTAINER)
         self.assertIsNone(levels[old_faculty.id])
 
+    def _expected_full_path(self):
+        cls = f"project-mentorship-{self.classroom.id.hex[:6]}"
+        return f"plms/kings/{cls}/library-system-{self.project.id.hex[:6]}"
+
+    def test_existing_repo_at_path_is_adopted(self):
+        provision(self.project)
+        self.project.refresh_from_db()
+        first_id = self.project.gitlab_project_id
+        # Simulate PLMS having lost track of it (e.g. a timed-out create).
+        models.Project.objects.filter(pk=self.project.pk).update(
+            gitlab_project_id=None, repo_url="", repo_status=models.RepoStatus.FAILED)
+        self.project.refresh_from_db()
+        self.fake.calls.clear()
+        provision(self.project)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.repo_status, models.RepoStatus.READY)
+        self.assertEqual(self.project.gitlab_project_id, first_id)
+        self.assertNotIn("create_repo", self.fake.calls)
+
+    def test_timed_out_create_is_adopted(self):
+        real_create = self.fake.create_repo
+
+        def create_then_time_out(*args, **kwargs):
+            real_create(*args, **kwargs)
+            raise GitLabError("Network error calling GitLab: read timeout")
+
+        with patch.object(self.fake, "create_repo", side_effect=create_then_time_out):
+            provision(self.project)
+        self.project.refresh_from_db()
+        self.assertEqual(self.project.repo_status, models.RepoStatus.READY)
+        self.assertEqual(self.fake.projects[self.project.gitlab_project_id]["full_path"],
+                         self._expected_full_path())
+        self.assertEqual(len(self.fake.projects), 1)
+
     @override_settings(GITLAB_SYNC_TOKEN="")
     def test_not_configured_is_noop(self):
         provision(self.project)
