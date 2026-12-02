@@ -91,6 +91,23 @@ class RepoSyncSchedulingTest(TestCase):
                 self.project.delete()
         self.assertEqual(self._syncs(), 0)
 
+    def test_delete_project_endpoint_removes_people_then_archives(self):
+        with self.captureOnCommitCallbacks(execute=True):
+            for st in self.students:
+                models.ProjectMember.objects.create(project=self.project, member=st, joined_at="2026-01-01")
+        gl_id = self.project.gitlab_project_id
+        self.assertGreater(len(self.fake.members[gl_id]), 1)
+        admin = _identity("admin", org=None)
+        session = Session.objects.create(identity=admin, expires_at=session_expiry())
+        token, _ = create_access_token(admin, session.id)
+        with self.captureOnCommitCallbacks(execute=True):
+            resp = Client().delete(f"/api/core/projects/{self.project.id}",
+                                   HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.assertEqual(resp.status_code, 200, resp.content)
+        self.assertEqual(self.fake.members[gl_id], {FakeGitLabClient.BOT_ID: 50})
+        self.assertTrue(self.fake.projects[gl_id].get("archived"))
+        self.assertFalse(models.Project.objects.filter(pk=self.project.pk).exists())
+
     def test_request_path_uses_stored_account_ids(self):
         sync_members(self.project)
         self.assertNotIn("find_user_by_id", self.fake.calls)

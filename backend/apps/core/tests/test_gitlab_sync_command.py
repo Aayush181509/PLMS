@@ -60,6 +60,18 @@ class GitLabSyncCommandTest(TestCase):
         gone.refresh_from_db()
         self.assertEqual(gone.gitlab_user_id, 99999)
 
+    def test_deactivated_gitlab_account_of_leaver_is_blocked(self):
+        gone = Identity.objects.create(email="d@kings.edu.np", name="D", role="student",
+                                       org_id="kings", is_active=False, email_verified=True)
+        user = self.fake.create_user(gone.email, "d", "D")
+        user.state = "deactivated"
+        gone.gitlab_user_id = user.id
+        gone.save()
+        out = io.StringIO()
+        call_command("gitlab_sync", stdout=out)
+        self.assertEqual(self.fake.users[user.id].state, "blocked")
+        self.assertIn("users blocked=1", out.getvalue())
+
     def _created_for_faculty(self):
         # Provisioning the project creates the faculty owner's account.
         return 1

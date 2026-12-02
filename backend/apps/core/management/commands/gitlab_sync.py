@@ -46,7 +46,7 @@ class Command(BaseCommand):
                 continue
             try:
                 user = client.find_user_by_id(identity.gitlab_user_id)
-                if user is not None and user.state == "active":
+                if user is not None and user.state in ("active", "deactivated"):
                     block_gitlab_user(identity)
                     blocked += 1
             except Exception:

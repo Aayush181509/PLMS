@@ -183,3 +183,18 @@ def _member_call(fn, project, *args) -> None:
         if _is_network_error(e):
             raise
         logger.exception("GitLab member update %s%s failed for project %s", fn.__name__, args, project.id)
+
+
+def archive_repo(project: core_models.Project) -> None:
+    """Remove every PLMS person from the repository, then archive it (never raises)."""
+    if not project.gitlab_project_id or not is_configured():
+        return
+    try:
+        client = get_client()
+        current = client.list_members(project.gitlab_project_id)
+        plms_users = Identity.objects.filter(gitlab_user_id__in=list(current)).values_list("gitlab_user_id", flat=True)
+        for user_id in set(plms_users):
+            _member_call(client.remove_member, project, user_id)
+        client.archive(project.gitlab_project_id)
+    except Exception:
+        logger.exception("Failed to archive GitLab repository for project %s", project.id)

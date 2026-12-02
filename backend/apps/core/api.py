@@ -44,7 +44,7 @@ from apps.auth.permissions import get_effective_permissions, Permission
 from apps.auth.ratelimit import ratelimit
 from apps.core.gitlab_users import ensure_gitlab_user, is_reserved_email
 from apps.core import models
-from apps.core.repo_service import provision
+from apps.core.repo_service import archive_repo, provision
 from apps.core.signals import _recalculate_milestone
 
 
@@ -1368,14 +1368,8 @@ def delete_project(request, project_id: str):
     if identity.role not in ("admin", "organization"):
         raise HttpError(403, "Access denied.")
     p = _get_accessible_project(identity, project_id)
-    # Archive GitLab repo instead of deleting
-    if p.gitlab_project_id:
-        try:
-            from apps.core.gitlab_client import get_client
-            client = get_client()
-            client.archive(p.gitlab_project_id)
-        except Exception:
-            logger.exception("Failed to archive GitLab repo for project %s", project_id)
+    # Keep the repository (archived) but take everyone's access away.
+    archive_repo(p)
     p.delete()
     return {"ok": True}
 
