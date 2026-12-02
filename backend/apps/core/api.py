@@ -1872,7 +1872,6 @@ def gitlab_open(request, repo: str):
             raise HttpError(403, "You do not have access to this project.")
     
     # Ensure GitLab user exists (lazy provision)
-    from apps.core.gitlab_users import ensure_gitlab_user, is_reserved_email
     gitlab_user = ensure_gitlab_user(identity)
     
     if not gitlab_user:

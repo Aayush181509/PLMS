@@ -28,9 +28,6 @@ RESERVED_USERNAMES = {"admin", "root", "support", "help", "api", "users", "group
 PROTECTED_USERNAMES = {"root", "plms-bot", "plms-service", "ghost", "support-bot", "alert-bot",
                        "visual-review-bot", "automation-bot", "security-bot", "admin-bot"}
 
-# Accounts GitLab itself has switched off; PLMS never switches them back on.
-BLOCKED_LIKE_STATES = {"blocked", "deactivated", "blocked_pending_approval", "ldap_blocked"}
-
 
 # Special-use domains (RFC 6761/6762). GitLab service accounts live there
 # (plms-bot@plms.invalid), so no PLMS account may register or be invited with one.
