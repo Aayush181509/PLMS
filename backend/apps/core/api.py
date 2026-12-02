@@ -215,6 +215,17 @@ def _ensure_classroom_access(identity: Identity, classroom: models.Classroom) ->
         raise HttpError(403, "Access denied.")
 
 
+def _ensure_classroom_manager(identity: Identity, classroom: models.Classroom) -> None:
+    """Enrollment changes: admin, same-org organization, or the classroom's own faculty.
+
+    Mentoring a project in a classroom makes the classroom visible, but does
+    not let a faculty member manage its enrollment.
+    """
+    _ensure_classroom_access(identity, classroom)
+    if identity.role == "faculty" and classroom.faculty_id != identity.id:
+        raise HttpError(403, "Only the classroom faculty can manage enrollment.")
+
+
 def _ensure_same_org(identity: Identity, org: Optional[models.Organization]) -> None:
     """Non-admins may only act on their own organization's records."""
     if identity.role == "admin":
@@ -1078,7 +1089,7 @@ def enroll_student(request, classroom_id: str, payload: ClassroomStudentIn):
     c = _get_or_404(models.Classroom, classroom_id, "Classroom")
     if identity.role not in ("admin", "organization", "faculty"):
         raise HttpError(403, "Access denied.")
-    _ensure_classroom_access(identity, c)
+    _ensure_classroom_manager(identity, c)
     student = _get_or_404(Identity, payload.student_id, "Student")
     if student.role != "student":
         raise HttpError(422, "Account is not a student.")
@@ -1095,7 +1106,7 @@ def available_students(request, classroom_id: str):
     c = _get_or_404(models.Classroom, classroom_id, "Classroom")
     if identity.role not in ("admin", "organization", "faculty"):
         raise HttpError(403, "Access denied.")
-    _ensure_classroom_access(identity, c)
+    _ensure_classroom_manager(identity, c)
     org = models.Organization.objects.filter(id=c.org_id).first()
     if org is None:
         return []
@@ -1128,7 +1139,7 @@ def enroll_students_batch(request, classroom_id: str, payload: ClassroomEnrollBa
     c = _get_or_404(models.Classroom, classroom_id, "Classroom")
     if identity.role not in ("admin", "organization", "faculty"):
         raise HttpError(403, "Access denied.")
-    _ensure_classroom_access(identity, c)
+    _ensure_classroom_manager(identity, c)
     results = []
     for item in payload.students:
         try:
@@ -1171,7 +1182,7 @@ def unenroll_student(request, classroom_id: str, student_id: str):
     c = _get_or_404(models.Classroom, classroom_id, "Classroom")
     if identity.role not in ("admin", "organization", "faculty"):
         raise HttpError(403, "Access denied.")
-    _ensure_classroom_access(identity, c)
+    _ensure_classroom_manager(identity, c)
     models.ClassroomStudent.objects.filter(classroom=c, student_id=student_id).delete()
     return {"ok": True}
 
