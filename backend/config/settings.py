@@ -160,7 +160,11 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173")
 # ---------------------------------------------------------------------------
 
 GITLAB_URL = os.environ.get("GITLAB_URL", "http://plms-gitlab")
-GITLAB_PUBLIC_URL = os.environ.get("GITLAB_PUBLIC_URL", "http://gitlab.localtest.me:8929")
+GITLAB_PUBLIC_URL = (
+    os.environ.get("GITLAB_PUBLIC_URL")
+    or os.environ.get("GITLAB_EXTERNAL_URL")
+    or "http://localhost:8929"
+)
 # Dedicated service account token (scope `api` only, no `sudo`), 90-day max expiry.
 # REQUIRED: Must be set in production. Used for all GitLab API calls (user sync, repo provisioning, etc.)
 GITLAB_SYNC_TOKEN = os.environ.get("GITLAB_SYNC_TOKEN", "")

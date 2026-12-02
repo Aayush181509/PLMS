@@ -76,6 +76,7 @@ services:
       target: prod
       args:
         VITE_API_URL: /api
+        VITE_GITLAB_PUBLIC_URL: ${GITLAB_EXTERNAL_URL:-}
     container_name: plms-frontend
     ports:
       - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
@@ -104,6 +105,7 @@ services:
     environment:
       VITE_API_URL: /api
       API_PROXY_TARGET: http://backend:8000
+      VITE_GITLAB_PUBLIC_URL: ${GITLAB_EXTERNAL_URL:-http://localhost:8929}
     volumes:
       - ./frontend:/app       # live code reload
       - /app/node_modules     # keep the image's node_modules
@@ -111,6 +113,81 @@ services:
       - "127.0.0.1:${FRONTEND_PORT:-5173}:5173"
     depends_on:
       - backend-dev
+
+  # ---- GitLab (add "gitlab" to COMPOSE_PROFILES, e.g. dev,gitlab) ----------
+
+  gitlab:
+    image: ${GITLAB_IMAGE:-gitlab/gitlab-ce:19.5.9-ce.0}
+    profiles: [gitlab]
+    container_name: plms-gitlab
+    hostname: gitlab
+    shm_size: 256m
+    environment:
+      GITLAB_EXTERNAL_URL: ${GITLAB_EXTERNAL_URL:-http://localhost:8929}
+      GITLAB_SSH_HOST: ${GITLAB_SSH_HOST:-localhost}
+      GITLAB_SSH_PORT: ${GITLAB_SSH_PORT:-2222}
+      # Plain defaults, not ${VAR:?}: compose interpolates every service even when
+      # the gitlab profile is off, so :? would break dev/prod without GitLab.
+      GITLAB_ROOT_PASSWORD: ${GITLAB_ROOT_PASSWORD:-}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-http://localhost:5173}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-gitlab}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url ENV['GITLAB_EXTERNAL_URL']
+        # TLS ends at the host nginx / Cloudflare; GitLab listens on plain HTTP :80.
+        nginx['listen_port'] = 80
+        nginx['listen_https'] = false
+        if ENV['GITLAB_EXTERNAL_URL'].start_with?('https://')
+          nginx['proxy_set_headers'] = { 'X-Forwarded-Proto' => 'https', 'X-Forwarded-Ssl' => 'on' }
+        end
+        nginx['real_ip_trusted_addresses'] = ['172.30.250.0/24']
+        nginx['real_ip_header'] = 'X-Forwarded-For'
+        nginx['real_ip_recursive'] = 'on'
+        letsencrypt['enable'] = false
+        gitlab_rails['initial_root_password'] = ENV['GITLAB_ROOT_PASSWORD']
+        gitlab_rails['gitlab_ssh_host'] = ENV['GITLAB_SSH_HOST']
+        gitlab_rails['gitlab_shell_ssh_port'] = ENV['GITLAB_SSH_PORT'].to_i
+        # Sign in only through PLMS (root: /users/sign_in?auto_sign_in=false)
+        gitlab_rails['omniauth_enabled'] = true
+        gitlab_rails['omniauth_allow_single_sign_on'] = ['openid_connect']
+        gitlab_rails['omniauth_auto_link_user'] = ['openid_connect']
+        gitlab_rails['omniauth_block_auto_created_users'] = false
+        gitlab_rails['omniauth_auto_sign_in_with_provider'] = 'openid_connect'
+        gitlab_rails['omniauth_providers'] = [{
+          name: 'openid_connect',
+          label: 'PLMS',
+          args: {
+            name: 'openid_connect',
+            scope: ['openid', 'profile', 'email'],
+            response_type: 'code',
+            issuer: ENV['OIDC_ISSUER_URL'],
+            discovery: false,
+            uid_field: 'sub',
+            pkce: true,
+            client_auth_method: 'basic',
+            send_scope_to_token_endpoint: false,
+            client_options: {
+              identifier: ENV['OIDC_CLIENT_ID'],
+              secret: ENV['OIDC_CLIENT_SECRET'],
+              redirect_uri: "#{ENV['GITLAB_EXTERNAL_URL']}/users/auth/openid_connect/callback",
+              # Browser-facing: same public origin as the PLMS app
+              authorization_endpoint: "#{ENV['OIDC_ISSUER_URL']}/oidc/authorize",
+              end_session_endpoint: "#{ENV['OIDC_ISSUER_URL']}/oidc/logout",
+              # Server-to-server over the compose network
+              token_endpoint: 'http://backend:8000/oidc/token',
+              userinfo_endpoint: 'http://backend:8000/oidc/userinfo',
+              jwks_uri: 'http://backend:8000/oidc/jwks',
+            }
+          }
+        }]
+    ports:
+      - "127.0.0.1:${GITLAB_HTTP_PORT:-8929}:80"
+      - "${GITLAB_SSH_PORT:-2222}:22"
+    volumes:
+      - gitlab_config:/etc/gitlab
+      - gitlab_logs:/var/log/gitlab
+      - gitlab_data:/var/opt/gitlab
+    restart: unless-stopped
 
 networks:
   default:
@@ -123,3 +200,6 @@ networks:
 volumes:
   pgdata:
   media:
+  gitlab_config:
+  gitlab_logs:
+  gitlab_data:
