@@ -56,3 +56,35 @@ class OidcSsoFlowTest(TestCase):
 
     def test_trusted_client_auto_consent_issues_code(self):
         self._get_code(self._login_client())
+
+    # -- Task 2: client authentication at the token endpoint ------------------
+
+    def _token(self, code: str, basic: bool):
+        data = {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "code_verifier": VERIFIER}
+        headers = {}
+        if basic:
+            headers["HTTP_AUTHORIZATION"] = "Basic " + base64.b64encode(b"gitlab:s3cret").decode()
+        else:
+            data.update(client_id="gitlab", client_secret="s3cret")
+        return Client().post("/oidc/token", data, **headers)
+
+    def test_token_with_basic_auth(self):
+        resp = self._token(self._get_code(self._login_client()), basic=True)
+        self.assertEqual(resp.status_code, 200, resp.content)
+        body = resp.json()
+        self.assertIn("id_token", body)
+        info = Client().get("/oidc/userinfo", HTTP_AUTHORIZATION=f"Bearer {body['access_token']}")
+        self.assertEqual(info.json()["email"], "sso@example.com")
+
+    def test_token_with_post_body_still_works(self):
+        resp = self._token(self._get_code(self._login_client()), basic=False)
+        self.assertEqual(resp.status_code, 200, resp.content)
+
+    def test_token_rejects_wrong_basic_secret(self):
+        code = self._get_code(self._login_client())
+        resp = Client().post(
+            "/oidc/token",
+            {"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT, "code_verifier": VERIFIER},
+            HTTP_AUTHORIZATION="Basic " + base64.b64encode(b"gitlab:wrong").decode(),
+        )
+        self.assertEqual(resp.status_code, 401)

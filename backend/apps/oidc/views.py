@@ -1,10 +1,12 @@
+import base64
+import binascii
 import hashlib
 import json
 from typing import Optional
 import secrets
 import uuid
 from datetime import timedelta
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, unquote, urlencode
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -593,6 +595,22 @@ class AuthorizationView(View):
 class TokenView(View):
     """OAuth 2.0 Token Endpoint"""
 
+    @staticmethod
+    def _client_credentials(request):
+        """client_secret_basic (Authorization header) or client_secret_post (body)."""
+        auth = request.META.get("HTTP_AUTHORIZATION", "")
+        if auth.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(auth[6:].strip()).decode("utf-8")
+            except (binascii.Error, UnicodeDecodeError):
+                return None, None
+            client_id, sep, secret = decoded.partition(":")
+            if not sep:
+                return None, None
+            # RFC 6749 section 2.3.1: both parts are form-urlencoded before encoding
+            return unquote(client_id), unquote(secret)
+        return request.POST.get("client_id"), request.POST.get("client_secret")
+
     def post(self, request):
         grant_type = request.POST.get("grant_type")
 
@@ -608,8 +626,7 @@ class TokenView(View):
 
     def _handle_authorization_code(self, request):
         # Client authentication
-        client_id = request.POST.get("client_id")
-        client_secret = request.POST.get("client_secret")
+        client_id, client_secret = self._client_credentials(request)
         code = request.POST.get("code")
         redirect_uri = request.POST.get("redirect_uri")
         code_verifier = request.POST.get("code_verifier", "")
@@ -679,8 +696,7 @@ class TokenView(View):
         return self._generate_tokens(client, auth_code.user, auth_code.scope, auth_code.nonce)
 
     def _handle_refresh_token(self, request):
-        client_id = request.POST.get("client_id")
-        client_secret = request.POST.get("client_secret")
+        client_id, client_secret = self._client_credentials(request)
         refresh_token = request.POST.get("refresh_token")
 
         if not all([client_id, client_secret, refresh_token]):
