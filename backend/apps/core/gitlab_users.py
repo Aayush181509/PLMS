@@ -58,8 +58,10 @@ def ensure_gitlab_user(identity: Identity, client=None) -> Optional[GitLabUser]:
         client = client or get_client()
         sub = str(identity.id)
         user = client.find_user_by_id(identity.gitlab_user_id) if identity.gitlab_user_id else None
+        linked = user is not None and identity.gitlab_extern_uid == sub
         if user is None:
             user = client.find_user_by_extern_uid(PROVIDER, sub)
+            linked = user is not None  # SSO link already exists in GitLab
         if user is None:
             user = client.find_user_by_email(identity.email)
         if user is None:
@@ -68,7 +70,7 @@ def ensure_gitlab_user(identity: Identity, client=None) -> Optional[GitLabUser]:
                 identity.name or identity.email.split("@")[0],
                 provider=PROVIDER, extern_uid=sub,
             )
-        elif identity.gitlab_extern_uid != sub or identity.gitlab_user_id != user.id:
+        elif not linked:
             client.link_identity(user.id, PROVIDER, sub)
 
         if is_identity_active(identity) and user.state == "blocked":
@@ -85,7 +87,10 @@ def ensure_gitlab_user(identity: Identity, client=None) -> Optional[GitLabUser]:
         return user
     except Exception as e:  # never break the PLMS action
         logger.warning("GitLab user sync failed for identity %s: %s", identity.id, e)
-        _record(identity, "failed", str(e))
+        try:
+            _record(identity, "failed", str(e))
+        except Exception:
+            logger.exception("Could not record GitLab sync failure for identity %s", identity.id)
         return None
 
 

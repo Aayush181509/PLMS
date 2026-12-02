@@ -48,6 +48,17 @@ class EnsureGitLabUserTest(TestCase):
         self.assertEqual(user.id, existing.id)
         self.assertEqual(self.fake.identities[existing.id], (PROVIDER, str(ident.id)))
 
+    def test_no_link_call_when_extern_uid_match_exists(self):
+        ident = _identity()
+        existing = self.fake.create_user(
+            ident.email, "sita", "Sita", provider=PROVIDER, extern_uid=str(ident.id))
+        self.fake.calls.clear()
+        user = ensure_gitlab_user(ident)
+        self.assertEqual(user.id, existing.id)
+        self.assertNotIn("link_identity", self.fake.calls)
+        ident.refresh_from_db()
+        self.assertEqual(ident.gitlab_user_id, existing.id)
+
     def test_username_collision_gets_suffix(self):
         self.fake.create_user("other@x.np", "sita", "Other")
         user = ensure_gitlab_user(_identity(email="sita@kings.edu.np"))

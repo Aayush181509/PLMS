@@ -735,9 +735,8 @@ def set_password(request, payload: SetPasswordIn):
 
     log_security_event("password_set_via_invite", identity=identity, ip_address=_client_ip(request))
 
-    # Sync GitLab user (non-blocking)
-    if identity.gitlab_user_id:
-        ensure_gitlab_user(identity)
+    # Activation: create/link the GitLab account (non-blocking)
+    ensure_gitlab_user(identity)
 
     return {"message": "Password set successfully. You can now log in."}
 
@@ -788,9 +787,8 @@ def accept_invite(request, payload: InviteAcceptIn):
         raw_idp = _issue_idp_session(identity, session, request)
         _set_idp_cookie(resp, raw_idp)
 
-    # Sync GitLab user (non-blocking)
-    if identity.gitlab_user_id:
-        ensure_gitlab_user(identity)
+    # Activation: create/link the GitLab account (non-blocking)
+    ensure_gitlab_user(identity)
 
     return resp
 
