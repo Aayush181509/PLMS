@@ -471,8 +471,21 @@ docker run --rm -v plms_media:/data -v ~/backups:/backup alpine \
 GitLab runs as an optional part of the same `docker-compose.yml` (profile `gitlab`,
 container `plms-gitlab`). Users never get a GitLab password: GitLab sends them to
 PLMS to sign in (PLMS is the OpenID Connect provider) and they land back in GitLab
-signed in. In the PLMS app, **Settings → Open GitLab** and a project's
-**Open in GitLab** button take users straight there.
+signed in. In the PLMS app, the sidebar's **Open GitLab** link (every role), the
+**GitLab** button on each project card, **Settings → Open GitLab** and a project's
+**Repository** tab take users straight there. These links appear only when
+`GITLAB_EXTERNAL_URL` is set when the frontend is built (`docker compose up -d --build`).
+
+> **Branch:** until it is merged into `main`, the GitLab work lives on the `dev`
+> branch. To deploy it, on the server: `cd ~/PLMS && git fetch && git checkout dev && git pull`.
+
+**Server rollout, in order** (details below):
+
+1. Cloudflare records `git` (proxied) + `ssh.git` (DNS only) and an origin certificate (F2.1).
+2. GitLab settings in `.env` (F2.2), then `docker compose up -d --build`; wait for `plms-gitlab ... (healthy)` (F2.3).
+3. nginx site for GitLab + `ufw allow 2222/tcp` (F2.4–F2.5); check https://git.kingscollege.edu.np signs in through PLMS (F2.6).
+4. Run the bootstrap script, put `GITLAB_URL`, `GITLAB_SYNC_TOKEN`, `GITLAB_GROUP_ID` in `.env`, `docker compose up -d backend` (F4.1–F4.3).
+5. `docker compose exec backend python manage.py gitlab_sync` once, then add the cron line (F4.3–F4.4).
 
 ```
 browser ─► GitLab ─► PLMS /oidc/authorize ─► (PLMS login if needed) ─► back to GitLab, signed in
@@ -603,8 +616,9 @@ PLMS login to either.
    ```
    (`GITLAB_GROUP_ID` is informational: repositories are placed by looking up the
    `plms` group by path.)
-3. Apply migrations and restart the backend, then create repositories for existing
-   projects (and accounts for existing people) with the first reconcile:
+3. Restart the backend (migrations run automatically on start; `migrate` below is a
+   harmless check), then create repositories for existing projects (and accounts for
+   existing people) with the first reconcile:
    ```bash
    docker compose up -d backend          # backend-dev locally
    docker compose exec backend python manage.py migrate
