@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { gitlabPublicUrl } from '../lib/gitlab';
 import { useAuthStore } from '../store/authStore';
 import { changePassword } from '../api/auth';
 import { api } from '../lib/api';
@@ -118,9 +119,7 @@ export function Settings() {
     setTimeout(() => setCopied(null), 2000);
   };
 
-  const getGitlabPublicUrl = () => {
-    return (import.meta.env.VITE_GITLAB_PUBLIC_URL || 'http://localhost:8929').replace(/\/+$/, '');
-  };
+  const getGitlabPublicUrl = () => gitlabPublicUrl;
 
   return (
     <div className="max-w-4xl mx-auto space-y-6">

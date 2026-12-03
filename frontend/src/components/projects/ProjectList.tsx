@@ -8,7 +8,8 @@ import {
   Calendar, 
   ChevronRight, 
   Briefcase,
-  Building2
+  Building2,
+  GitBranch
 } from 'lucide-react';
 import type { Project } from '../../types';
 
@@ -153,9 +154,23 @@ export function ProjectList({
                       <span className="flex items-center justify-center text-[10px] font-bold h-6 w-6 rounded-full bg-slate-300 ring-2 ring-white text-slate-800">+{(p.team_members || []).length - 3}</span>
                     )}
                   </div>
-                  <button onClick={() => onSelectProject(p.id)} className="text-primary hover:text-blue-700 text-xs font-semibold flex items-center gap-1 group px-2 py-2 -mr-2 -mb-1 rounded-lg hover:bg-primary/10 transition-colors">
-                    Workspace <ChevronRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    {p.repo_url && (
+                      <a
+                        href={p.repo_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label="Open repository in GitLab"
+                        title="Open repository in GitLab"
+                        className="text-slate-500 hover:text-amber-600 text-xs font-semibold flex items-center gap-1 px-2 py-2 -mb-1 rounded-lg hover:bg-amber-50 dark:hover:bg-amber-900/20 transition-colors"
+                      >
+                        <GitBranch className="w-4 h-4" /> GitLab
+                      </a>
+                    )}
+                    <button onClick={() => onSelectProject(p.id)} className="text-primary hover:text-blue-700 text-xs font-semibold flex items-center gap-1 group px-2 py-2 -mr-2 -mb-1 rounded-lg hover:bg-primary/10 transition-colors">
+                      Workspace <ChevronRight className="w-4 h-4 transform group-hover:translate-x-1 transition-transform" />
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
