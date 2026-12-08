@@ -320,10 +320,15 @@ export function Meetings() {
   const user = useAuthStore(s => s.user);
   const orgId = user?.orgId || '';
   const isAdmin = user?.role === 'admin';
+  const isOrg = user?.role === 'organization';
+  const isFaculty = user?.role === 'faculty';
+  const isMentor = user?.role === 'mentor';
   const isStudent = user?.role === 'student';
   const queryClient = useQueryClient();
 
   const [selectedProjectId, setSelectedProjectId] = useState<string>('');
+  const [selectedClassroomId, setSelectedClassroomId] = useState<string>('');
+  const [viewMode, setViewMode] = useState<'project' | 'classroom' | 'org'>('project');
   const [showModal, setShowModal] = useState(false);
   const [editingMeeting, setEditingMeeting] = useState<Meeting | null>(null);
   const [momMeeting, setMomMeeting] = useState<Meeting | null>(null);
@@ -357,27 +362,37 @@ export function Meetings() {
 
   const projects = rawProjects || [];
 
-  if (projects.length > 0 && !selectedProjectId) {
+  if (projects.length > 0 && !selectedProjectId && viewMode === 'project') {
     setSelectedProjectId(projects[0].id);
   }
 
-  // 2. Fetch classrooms for the project/classroom dropdown
+  // 2. Fetch classrooms based on role (backend handles scoping via _filter_classrooms)
   const { data: classrooms = [] } = useQuery({
-    queryKey: ['classrooms', selectedProjectId],
-    queryFn: async () => {
-      if (!selectedProjectId) return [];
-      const project = await api.getProject(selectedProjectId);
-      if (!project.classroomId) return [];
-      return api.getClassrooms();
-    },
-    enabled: !!selectedProjectId,
+    queryKey: ['classrooms-for-meetings', orgId, user?.role],
+    queryFn: () => api.getClassrooms(),
+    enabled: !!(orgId && (isAdmin || isOrg || isFaculty || isMentor))
   });
 
-  // 3. Fetch meetings
+  // 3. Fetch meetings based on view mode
+  const getMeetingsQueryFn = async () => {
+    if (viewMode === 'project' && selectedProjectId) {
+      return api.getMeetingsByProject(selectedProjectId);
+    }
+    if (viewMode === 'classroom' && selectedClassroomId) {
+      return api.getMeetingsByClassroom(selectedClassroomId);
+    }
+    if (viewMode === 'org' && orgId) {
+      return api.getMeetingsByOrg(orgId);
+    }
+    return [];
+  };
+
   const { data: meetings, isLoading: meetingsLoading } = useQuery({
-    queryKey: ['meetings', selectedProjectId],
-    queryFn: () => api.getMeetingsByProject(selectedProjectId),
-    enabled: !!selectedProjectId
+    queryKey: ['meetings', viewMode, selectedProjectId, selectedClassroomId, orgId],
+    queryFn: getMeetingsQueryFn,
+    enabled: (viewMode === 'project' && !!selectedProjectId) || 
+             (viewMode === 'classroom' && !!selectedClassroomId) || 
+             (viewMode === 'org' && !!orgId)
   });
 
   // 4. Mutations
@@ -529,6 +544,9 @@ export function Meetings() {
   const upcomingMeetings = meetings?.filter(m => m.status === 'Scheduled').sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()) || [];
   const pastMeetings = meetings?.filter(m => m.status !== 'Scheduled').sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()) || [];
 
+  const showClassroomView = isAdmin || isOrg || isFaculty || isMentor;
+  const showOrgView = isAdmin || isOrg;
+
   return (
     <div className="h-full flex flex-col animate-fade-in max-w-5xl mx-auto space-y-6">
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white dark:bg-panel p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm">
@@ -537,17 +555,60 @@ export function Meetings() {
           <p className="text-sm text-slate-500 mt-1">Schedule syncs and log Minutes of Meeting (MoM).</p>
         </div>
         <div className="flex items-center gap-4 w-full sm:w-auto flex-wrap">
-          <select
-            value={selectedProjectId}
-            onChange={(e) => setSelectedProjectId(e.target.value)}
-            className="px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary outline-none flex-1 sm:flex-none dark:text-white min-w-[200px]"
-          >
-            {projects.length === 0 && <option value="">No projects assigned</option>}
-            {projects.map(p => (
-              <option key={p.id} value={p.id}>{p.project_name}</option>
-            ))}
-          </select>
-          {canCreateMeeting && (
+          {/* View Mode Selector */}
+          <div className="flex items-center gap-2">
+            <label className="text-sm font-medium text-slate-700 dark:text-slate-300">View:</label>
+            <select
+              value={viewMode}
+              onChange={(e) => {
+                setViewMode(e.target.value as 'project' | 'classroom' | 'org');
+                setSelectedProjectId('');
+                setSelectedClassroomId('');
+              }}
+              className="px-3 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary outline-none dark:text-white"
+            >
+              <option value="project">By Project</option>
+              {showClassroomView && <option value="classroom">By Classroom</option>}
+              {showOrgView && <option value="org">By Organization</option>}
+            </select>
+          </div>
+
+          {/* Project Dropdown */}
+          {viewMode === 'project' && (
+            <select
+              value={selectedProjectId}
+              onChange={(e) => setSelectedProjectId(e.target.value)}
+              className="px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary outline-none flex-1 sm:flex-none dark:text-white min-w-[200px]"
+            >
+              {projects.length === 0 && <option value="">No projects assigned</option>}
+              {projects.map(p => (
+                <option key={p.id} value={p.id}>{p.project_name}</option>
+              ))}
+            </select>
+          )}
+
+          {/* Classroom Dropdown */}
+          {viewMode === 'classroom' && (
+            <select
+              value={selectedClassroomId}
+              onChange={(e) => setSelectedClassroomId(e.target.value)}
+              className="px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-medium focus:ring-2 focus:ring-primary outline-none flex-1 sm:flex-none dark:text-white min-w-[200px]"
+            >
+              {classrooms.length === 0 && <option value="">No classrooms in scope</option>}
+              {classrooms.map(c => (
+                <option key={c.id} value={c.id}>{c.name}</option>
+              ))}
+            </select>
+          )}
+
+          {/* Org View - no dropdown needed, uses user's org */}
+          {viewMode === 'org' && (
+            <span className="px-4 py-2 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-300">
+              Organization: {user?.orgId || 'N/A'}
+            </span>
+          )}
+
+          {canCreateMeeting && viewMode === 'project' && (
             <button
               onClick={() => handleOpenModal()}
               disabled={!selectedProjectId}
@@ -572,7 +633,7 @@ export function Meetings() {
             {upcomingMeetings.length === 0 ? (
               <div className="bg-slate-50 dark:bg-slate-900/50 p-6 rounded-2xl border border-slate-200 dark:border-slate-800 text-center">
                 <p className="text-sm text-slate-500">No upcoming meetings scheduled.</p>
-                {canCreateMeeting && selectedProjectId && (
+                {canCreateMeeting && viewMode === 'project' && selectedProjectId && (
                   <button
                     onClick={() => handleOpenModal()}
                     className="mt-4 bg-primary hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 mx-auto transition-colors"
