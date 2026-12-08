@@ -2668,6 +2668,32 @@ def list_meetings(request, project_id: str):
     return [_serialize_meeting(m) for m in qs]
 
 
+@router.get("/meetings/by-classroom/{classroom_id}", auth=BearerAuth())
+def list_meetings_by_classroom(request, classroom_id: str):
+    identity = _require_identity(request)
+    _require_permission(identity, Permission.MEETINGS_VIEW)
+    classroom = _get_or_404(models.Classroom, classroom_id, "Classroom")
+    _ensure_classroom_access(identity, classroom)
+    project_ids = models.Project.objects.filter(classroom_id=classroom_id).values_list("id", flat=True)
+    qs = models.Meeting.objects.filter(project_id__in=project_ids).select_related("project")
+    qs = _filter_projects(qs, identity)
+    return [_serialize_meeting(m) for m in qs]
+
+
+@router.get("/meetings/by-org/{org_slug}", auth=BearerAuth())
+def list_meetings_by_org(request, org_slug: str):
+    identity = _require_identity(request)
+    _require_permission(identity, Permission.MEETINGS_VIEW)
+    org = models.Organization.objects.filter(slug=org_slug).first()
+    if not org:
+        raise HttpError(404, "Organization not found.")
+    _ensure_same_org(identity, org)
+    project_ids = models.Project.objects.filter(org=org).values_list("id", flat=True)
+    qs = models.Meeting.objects.filter(project_id__in=project_ids).select_related("project")
+    qs = _filter_projects(qs, identity)
+    return [_serialize_meeting(m) for m in qs]
+
+
 @router.post("/meetings", auth=BearerAuth())
 def create_meeting(request, payload: MeetingIn):
     identity = _require_identity(request)
