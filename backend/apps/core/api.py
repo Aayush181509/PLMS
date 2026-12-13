@@ -2680,6 +2680,36 @@ def list_meetings(request, project_id: str):
     return [_serialize_meeting(m) for m in qs]
 
 
+@router.get("/meetings/by-classroom/{classroom_id}", auth=BearerAuth())
+def list_meetings_by_classroom(request, classroom_id: str):
+    identity = _require_identity(request)
+    _require_permission(identity, Permission.MEETINGS_VIEW)
+    classroom = _get_or_404(models.Classroom, classroom_id, "Classroom")
+    if not _filter_classrooms(models.Classroom.objects.filter(id=classroom.id), identity).exists():
+        raise HttpError(404, "Classroom not found.")
+    visible_projects = _filter_projects(
+        models.Project.objects.filter(classroom_id=classroom_id), identity
+    )
+    qs = models.Meeting.objects.filter(project__in=visible_projects).select_related("project").order_by("-date")
+    return [_serialize_meeting(m) for m in qs]
+
+
+@router.get("/meetings/by-org/{org_slug}", auth=BearerAuth())
+def list_meetings_by_org(request, org_slug: str):
+    identity = _require_identity(request)
+    _require_permission(identity, Permission.MEETINGS_VIEW)
+    org = models.Organization.objects.filter(slug=org_slug).first()
+    if not org:
+        raise HttpError(404, "Organization not found.")
+    if identity.role != "admin":
+        own_org = _resolve_org(identity)
+        if own_org is None or own_org.id != org.id:
+            raise HttpError(404, "Organization not found.")
+    visible_projects = _filter_projects(models.Project.objects.filter(org=org), identity)
+    qs = models.Meeting.objects.filter(project__in=visible_projects).select_related("project").order_by("-date")
+    return [_serialize_meeting(m) for m in qs]
+
+
 @router.post("/meetings", auth=BearerAuth())
 def create_meeting(request, payload: MeetingIn):
     identity = _require_identity(request)

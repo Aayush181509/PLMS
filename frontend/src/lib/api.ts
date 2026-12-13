@@ -894,6 +894,16 @@ export const api = {
     return data.map(mapMeeting);
   },
 
+  getMeetingsByClassroom: async (classroomId: string): Promise<Meeting[]> => {
+    const data = await request<any[]>(`/core/meetings/by-classroom/${classroomId}`);
+    return data.map(mapMeeting);
+  },
+
+  getMeetingsByOrg: async (orgSlug: string): Promise<Meeting[]> => {
+    const data = await request<any[]>(`/core/meetings/by-org/${orgSlug}`);
+    return data.map(mapMeeting);
+  },
+
   createMeeting: async (meeting: Omit<Meeting, 'id'>) => {
     const data = await request<any>('/core/meetings', {
       method: 'POST',
