@@ -490,11 +490,13 @@ export function Meetings() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProjectId) return;
+    // Editing works from any view (project, classroom, org): keep the meeting's own project.
+    const projectId = editingMeeting?.projectId || selectedProjectId;
+    if (!projectId) return;
 
     const meetingData = {
       orgId: orgId,
-      projectId: selectedProjectId,
+      projectId,
       title: mTitle,
       date: mDate,
       link: mLink,
