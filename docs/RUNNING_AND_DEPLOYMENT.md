@@ -7,11 +7,12 @@ A step-by-step walkthrough from `git clone` to a running deployment.
 - **Part C** — deploy to the server (https://module.kingscollege.edu.np) behind its nginx
 - **Part D** — day-to-day operations (updates, backups, logs)
 - **Part E** — troubleshooting
-- **Part F** — GitLab with "Sign in with PLMS" (local + server)
+- **Part F** — GitLab: "Sign in with PLMS" and a repository for every project (local + server)
 
-> GitLab sign-in ("Sign in with PLMS") is optional — see Part F. Automatic
-> repository creation per project is not enabled yet (keep `GITLAB_SYNC_TOKEN` empty);
-> projects are created without repositories.
+> GitLab is optional. Without it (no `gitlab` in `COMPOSE_PROFILES`, empty
+> `GITLAB_SYNC_TOKEN`) PLMS runs normally and projects simply have no repository.
+> With it, users sign in to GitLab through PLMS and every project gets its own
+> private repository whose members follow PLMS roles — set it up with Part F.
 
 ---
 
@@ -64,9 +65,6 @@ docker compose version
 git clone git@github.com:Aayush181509/PLMS.git
 cd PLMS
 ```
-
-> If the fixes are still on a branch (not merged into `main` yet):
-> `git switch fix/non-gitlab-issues`
 
 ### A3. Create `.env`
 
@@ -156,8 +154,8 @@ docker compose down -v       # ⚠️ also deletes the database and uploads
 docker compose exec backend-dev python manage.py test apps.auth apps.core apps.oidc apps.admin_panel
 ```
 
-> Known issue: `test_backfill_handles_gitlab_error_gracefully` (GitLab area) never
-> finishes. If the run hangs there, press `Ctrl+C` and leave that module out.
+Tests never contact a real GitLab (the test runner blocks network calls), so they
+are safe to run with GitLab configured.
 
 ---
 
@@ -250,7 +248,7 @@ ssh <user>@103.235.196.92 'chmod 600 ~/PLMS/.env'
 It already contains:
 
 ```env
-COMPOSE_PROFILES=prod
+COMPOSE_PROFILES=prod,gitlab      # drop ",gitlab" to run PLMS without GitLab
 DJANGO_DEBUG=False
 BACKEND_PORT=8005
 FRONTEND_PORT=3005
@@ -262,6 +260,9 @@ COOKIE_SECURE=True
 TRUSTED_PROXIES=172.30.250.1
 # + generated DJANGO_SECRET_KEY, JWT_SECRET, DB_PASSWORD, SEED_ACCOUNTS_PASSWORD
 # + RESEND_API_KEY / DEFAULT_FROM_EMAIL
+# + the GitLab block (Part F2): OIDC_*, GITLAB_EXTERNAL_URL, GITLAB_SSH_*, GITLAB_ROOT_PASSWORD,
+#   GITLAB_URL=http://gitlab, and GITLAB_SYNC_TOKEN / GITLAB_GROUP_ID left empty until
+#   the bootstrap script prints them (Part F4)
 ```
 
 No `deploy/server.env`? Create `.env` from the template on the server and fill in
@@ -466,7 +467,7 @@ docker run --rm -v plms_media:/data -v ~/backups:/backup alpine \
 
 ---
 
-## Part F — GitLab with "Sign in with PLMS"
+## Part F — GitLab: "Sign in with PLMS" and repositories
 
 GitLab runs as an optional part of the same `docker-compose.yml` (profile `gitlab`,
 container `plms-gitlab`). Users never get a GitLab password: GitLab sends them to
@@ -476,8 +477,8 @@ signed in. In the PLMS app, the sidebar's **Open GitLab** link (every role), the
 **Repository** tab take users straight there. These links appear only when
 `GITLAB_EXTERNAL_URL` is set when the frontend is built (`docker compose up -d --build`).
 
-> **Branch:** until it is merged into `main`, the GitLab work lives on the `dev`
-> branch. To deploy it, on the server: `cd ~/PLMS && git fetch && git checkout dev && git pull`.
+> The GitLab work is on `main`. On a server that already runs PLMS, update first:
+> `cd ~/PLMS && git pull` (see Part D).
 
 **Server rollout, in order** (details below):
 
