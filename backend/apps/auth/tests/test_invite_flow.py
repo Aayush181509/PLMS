@@ -430,7 +430,19 @@ class InviteEmailFlowTest(TestCase):
         mock_send.assert_called_once()
 
 
-@override_settings(GITLAB_SYNC_TOKEN="test-sync-token")
+    def test_direct_create_marks_email_verified(self):
+        """Admin-created accounts (with a password) must be able to use GitLab SSO."""
+        res = self.client.post(
+            "/api/auth/invite",
+            data={"email": "direct@example.com", "name": "Direct", "role": "student", "password": "LongEnough123!"},
+            content_type="application/json",
+            **self.admin_headers,
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(Identity.objects.get(email="direct@example.com").email_verified)
+
+
+@override_settings(GITLAB_SYNC_TOKEN="")
 class LogoutRevocationTest(TestCase):
     """Tests for logout and session revocation flows."""
     
@@ -535,9 +547,11 @@ class LogoutRevocationTest(TestCase):
         mock_revoke_idp.assert_called_once_with(self.user)
 
     def test_role_change_revokes_idp_sessions(self):
-        """Role change revokes IdP sessions and enqueues GitLab sync."""
+        """Role change revokes IdP sessions and syncs the linked GitLab account."""
+        self.user.gitlab_user_id = 1
+        self.user.save()
         with patch("apps.auth.api._revoke_idp_sessions_for_identity") as mock_revoke_idp:
-            with patch("apps.auth.api.sync_gitlab_user_on_identity_change") as mock_sync_gitlab:
+            with patch("apps.auth.api.ensure_gitlab_user") as mock_sync_gitlab:
                 resp = self.client.put(
                     f"/api/auth/users/{self.user.id}",
                     data={"role": "mentor"},
@@ -553,9 +567,48 @@ class LogoutRevocationTest(TestCase):
         # GitLab sync should be enqueued
         mock_sync_gitlab.assert_called_once_with(self.user)
 
+    def _pending_invite(self, raw_token):
+        import hashlib
+        return _identity(
+            email="pending@test.com", is_active=False,
+            invite_token=hashlib.sha256(raw_token.encode()).hexdigest(),
+            invite_token_expires_at=timezone.now() + timezone.timedelta(days=1),
+        )
+
+    @override_settings(RATE_LIMIT_ENABLED=False)
+    def test_accept_invite_creates_gitlab_account_for_unlinked_identity(self):
+        """Activation provisions a GitLab account even though no account is linked yet."""
+        pending = self._pending_invite("raw-accept-token")
+        self.assertIsNone(pending.gitlab_user_id)
+        with patch("apps.auth.api.ensure_gitlab_user") as mock_ensure:
+            resp = self.client.post(
+                "/api/auth/invite/accept",
+                data={"token": "raw-accept-token", "password": "Str0ng-Passw0rd!xyz"},
+                content_type="application/json",
+            )
+        self.assertEqual(resp.status_code, 200, resp.content)
+        mock_ensure.assert_called_once()
+        self.assertEqual(mock_ensure.call_args[0][0].id, pending.id)
+
+    def test_update_user_does_not_create_gitlab_account_for_unlinked_identity(self):
+        """Profile/status edits never provision GitLab accounts."""
+        self.assertIsNone(self.user.gitlab_user_id)
+        with patch("apps.auth.api.ensure_gitlab_user") as mock_ensure:
+            with patch("apps.auth.api._revoke_idp_sessions_for_identity"):
+                resp = self.client.put(
+                    f"/api/auth/users/{self.user.id}",
+                    data={"role": "mentor", "isActive": False},
+                    content_type="application/json",
+                    **self.admin_headers,
+                )
+        self.assertEqual(resp.status_code, 200)
+        mock_ensure.assert_not_called()
+
     def test_deactivation_blocks_gitlab_user(self):
-        """Deactivating a user blocks their GitLab account via sync_gitlab_user_on_identity_change."""
-        with patch("apps.auth.api.sync_gitlab_user_on_identity_change") as mock_sync:
+        """Deactivating a user blocks their GitLab account for a linked account."""
+        self.user.gitlab_user_id = 1
+        self.user.save()
+        with patch("apps.auth.api.ensure_gitlab_user") as mock_sync:
             with patch("apps.auth.api._revoke_idp_sessions_for_identity") as mock_revoke_idp:
                 resp = self.client.put(
                     f"/api/auth/users/{self.user.id}",
@@ -577,11 +630,13 @@ class LogoutRevocationTest(TestCase):
         self.assertFalse(self.user.is_active)
 
     def test_reactivation_unblocks_gitlab_user(self):
-        """Reactivating a user unblocks their GitLab account via sync_gitlab_user_on_identity_change."""
+        """Reactivating a user unblocks their GitLab account for a linked account."""
+        self.user.gitlab_user_id = 1
+        self.user.save()
         self.user.is_active = False
         self.user.save()
         
-        with patch("apps.auth.api.sync_gitlab_user_on_identity_change") as mock_sync:
+        with patch("apps.auth.api.ensure_gitlab_user") as mock_sync:
             with patch("apps.auth.api._revoke_idp_sessions_for_identity") as mock_revoke_idp:
                 resp = self.client.put(
                     f"/api/auth/users/{self.user.id}",

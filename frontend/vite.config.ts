@@ -12,6 +12,11 @@ export default defineConfig({
         target: process.env.API_PROXY_TARGET || 'http://localhost:8000',
         changeOrigin: false,
       },
+      // Single sign-on endpoints used by GitLab ("Sign in with PLMS")
+      '/oidc': {
+        target: process.env.API_PROXY_TARGET || 'http://localhost:8000',
+        changeOrigin: false,
+      },
     },
   },
 })

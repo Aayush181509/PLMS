@@ -7,9 +7,11 @@ A step-by-step walkthrough from `git clone` to a running deployment.
 - **Part C** — deploy to the server (https://module.kingscollege.edu.np) behind its nginx
 - **Part D** — day-to-day operations (updates, backups, logs)
 - **Part E** — troubleshooting
+- **Part F** — GitLab with "Sign in with PLMS" (local + server)
 
-> GitLab integration is currently **disabled** (keep `GITLAB_SYNC_TOKEN` empty).
-> Projects are created without repositories. GitLab will get its own guide.
+> GitLab sign-in ("Sign in with PLMS") is optional — see Part F. Automatic
+> repository creation per project is not enabled yet (keep `GITLAB_SYNC_TOKEN` empty);
+> projects are created without repositories.
 
 ---
 
@@ -328,6 +330,8 @@ sudo nano /etc/ssl/cloudflare/module.kingscollege.edu.np.pem      # paste "Origi
 sudo nano /etc/ssl/cloudflare/module.kingscollege.edu.np.key      # paste "Private Key"
 sudo chmod 600 /etc/ssl/cloudflare/module.kingscollege.edu.np.key
 
+sudo mkdir -p /etc/nginx/snippets
+sudo cp deploy/nginx-cloudflare-real-ip.conf.example /etc/nginx/snippets/cloudflare-real-ip.conf
 sudo cp deploy/nginx-plms.conf.example /etc/nginx/sites-available/plms
 sudo ln -s /etc/nginx/sites-available/plms /etc/nginx/sites-enabled/plms
 sudo nginx -t && sudo systemctl reload nginx
@@ -335,8 +339,9 @@ curl https://module.kingscollege.edu.np/api/health          # {"status": "ok"}
 ```
 
 The site file redirects HTTP to HTTPS, terminates TLS with the origin certificate,
-and restores each visitor's real IP from Cloudflare's `CF-Connecting-IP` header
-(login rate limits are per IP).
+restores each visitor's real IP from Cloudflare's `CF-Connecting-IP` header
+(login rate limits are per IP), and forwards `/api/` and `/oidc/` (sign-in for
+GitLab, Part F) to the backend and everything else to the web app.
 
 > **Not using Cloudflare's proxy** (grey cloud / DNS only)? Remove the
 > `ssl_certificate` lines and the `set_real_ip_from` / `real_ip_header` block from
@@ -458,3 +463,200 @@ docker run --rm -v plms_media:/data -v ~/backups:/backup alpine \
 | `Bind for 127.0.0.1:8005 failed: port is already allocated` | Another service uses the port; set `BACKEND_PORT` / `FRONTEND_PORT` and update nginx. |
 | Invite email not received | No `RESEND_API_KEY` → link is in the backend log. With a key, the sender domain must be verified in Resend. |
 | Switched dev ↔ prod and get "container name already in use" | `docker compose --profile dev --profile prod down`, then `docker compose up -d`. |
+
+---
+
+## Part F — GitLab with "Sign in with PLMS"
+
+GitLab runs as an optional part of the same `docker-compose.yml` (profile `gitlab`,
+container `plms-gitlab`). Users never get a GitLab password: GitLab sends them to
+PLMS to sign in (PLMS is the OpenID Connect provider) and they land back in GitLab
+signed in. In the PLMS app, the sidebar's **Open GitLab** link (every role), the
+**GitLab** button on each project card, **Settings → Open GitLab** and a project's
+**Repository** tab take users straight there. These links appear only when
+`GITLAB_EXTERNAL_URL` is set when the frontend is built (`docker compose up -d --build`).
+
+> **Branch:** until it is merged into `main`, the GitLab work lives on the `dev`
+> branch. To deploy it, on the server: `cd ~/PLMS && git fetch && git checkout dev && git pull`.
+
+**Server rollout, in order** (details below):
+
+1. Cloudflare records `git` (proxied) + `ssh.git` (DNS only) and an origin certificate (F2.1).
+2. GitLab settings in `.env` (F2.2), then `docker compose up -d --build`; wait for `plms-gitlab ... (healthy)` (F2.3).
+3. nginx site for GitLab + `ufw allow 2222/tcp` (F2.4–F2.5); check https://git.kingscollege.edu.np signs in through PLMS (F2.6).
+4. Run the bootstrap script, put `GITLAB_URL`, `GITLAB_SYNC_TOKEN`, `GITLAB_GROUP_ID` in `.env`, `docker compose up -d backend` (F4.1–F4.3).
+5. `docker compose exec backend python manage.py gitlab_sync` once, then add the cron line (F4.3–F4.4).
+
+```
+browser ─► GitLab ─► PLMS /oidc/authorize ─► (PLMS login if needed) ─► back to GitLab, signed in
+GitLab ─► http://backend:8000/oidc/token|userinfo|jwks   (server-to-server, inside docker)
+```
+
+Only the `root` account has a GitLab password, for emergencies:
+`<gitlab-url>/users/sign_in?auto_sign_in=false`.
+
+### F1. Locally
+
+1. In `.env`:
+   ```env
+   COMPOSE_PROFILES=dev,gitlab
+   OIDC_ISSUER_URL=http://localhost:5173
+   GITLAB_EXTERNAL_URL=http://localhost:8929
+   OIDC_CLIENT_SECRET=<random>          # python3 -c "import secrets; print(secrets.token_urlsafe(32))"
+   GITLAB_ROOT_PASSWORD=<random, 16+ characters>
+   ```
+2. Start: `docker compose up -d --build`. GitLab's first start takes 3–5 minutes;
+   wait until `docker compose ps` shows `plms-gitlab ... (healthy)`. The backend log
+   shows `Created OIDC client: GitLab (gitlab)`.
+3. Turn off GitLab self-registration (once; the F4 bootstrap script also does this):
+   ```bash
+   docker compose exec gitlab gitlab-rails runner "ApplicationSetting.current.update!(signup_enabled: false)"
+   ```
+4. Open http://localhost:8929 → you are sent to the PLMS login → after logging in you
+   are back in GitLab, signed in. If you are already logged in to PLMS, it happens
+   without the login form.
+
+GitLab needs about 4 GB of memory — give Docker Desktop at least 8 GB.
+
+### F2. On the server (https://git.kingscollege.edu.np)
+
+1. **Cloudflare** (kingscollege.edu.np):
+   - DNS `A` record `git` → `103.235.196.92`, **Proxied**.
+   - DNS `A` record `ssh.git` → `103.235.196.92`, **DNS only** (grey cloud) — Git over
+     SSH can't pass through Cloudflare's proxy.
+   - SSL/TLS → Origin Server → create a certificate for `git.kingscollege.edu.np`
+     (or one certificate for both hostnames) and save it as
+     `/etc/ssl/cloudflare/git.kingscollege.edu.np.pem` / `.key` (key `chmod 600`).
+2. **`.env`** — the prepared `deploy/server.env` already contains these
+   (`scp deploy/server.env <user>@103.235.196.92:~/PLMS/.env`):
+   ```env
+   COMPOSE_PROFILES=prod,gitlab
+   OIDC_ISSUER_URL=https://module.kingscollege.edu.np
+   OIDC_CLIENT_ID=gitlab
+   OIDC_CLIENT_SECRET=<random>
+   GITLAB_EXTERNAL_URL=https://git.kingscollege.edu.np
+   GITLAB_HTTP_PORT=8929
+   GITLAB_SSH_HOST=ssh.git.kingscollege.edu.np
+   GITLAB_SSH_PORT=2222
+   GITLAB_ROOT_PASSWORD=<random, 16+ characters>
+   ```
+3. **Start**: `docker compose up -d --build`, wait for `plms-gitlab ... (healthy)`,
+   then disable self-registration (F1 step 3).
+4. **nginx**: make sure the PLMS site has the `/oidc/` location (current
+   `deploy/nginx-plms.conf.example`), then add the GitLab site:
+   ```bash
+   sudo cp deploy/nginx-gitlab.conf.example /etc/nginx/sites-available/gitlab
+   sudo ln -s /etc/nginx/sites-available/gitlab /etc/nginx/sites-enabled/gitlab
+   sudo nginx -t && sudo systemctl reload nginx
+   ```
+5. **Firewall**: `sudo ufw allow 2222/tcp` (Git over SSH). Port 8929 stays on 127.0.0.1.
+6. Open https://git.kingscollege.edu.np → PLMS login → back in GitLab.
+
+Clone URLs: HTTPS `https://git.kingscollege.edu.np/<group>/<repo>.git` (use a personal
+access token created in GitLab under *Preferences → Access tokens* as the password;
+Cloudflare limits a single HTTPS push to
+100 MB on its free plan) or SSH `ssh://git@ssh.git.kingscollege.edu.np:2222/<group>/<repo>.git`.
+
+### F3. Operating GitLab
+
+```bash
+docker compose logs -f gitlab                                   # logs
+docker compose exec gitlab gitlab-backup create                 # backup (data in plms_gitlab_data)
+docker compose exec gitlab cat /etc/gitlab/gitlab-secrets.json  # back this up too — needed to restore
+```
+
+Upgrade: change `GITLAB_IMAGE` in `.env` (default `gitlab/gitlab-ce:19.5.9-ce.0`) one
+step at a time along GitLab's [upgrade path](https://gitlab-com.gitlab.io/support/toolbox/upgrade-path/),
+then `docker compose up -d`. Take a backup first.
+
+| Symptom | Fix |
+|---|---|
+| GitLab shows "Could not authenticate you from OpenIDConnect" | `OIDC_CLIENT_SECRET` differs between the running backend and GitLab — restart both after changing `.env` (`docker compose up -d`). |
+| Sent to PLMS login, but after logging in you stay in PLMS | The PLMS nginx site is missing the `/oidc/` location, or `OIDC_ISSUER_URL` isn't the PLMS address users open. |
+| `access_denied: email_verified` | The PLMS account's email isn't verified. Accounts created through invites (or by an admin) are verified; self-registered ones must verify first. |
+| `/-/readiness` returns 404 | Expected — GitLab only answers health checks from its monitoring allow-list. Use `docker compose ps` (healthy) instead. |
+
+### F4. Repositories for projects
+
+Every PLMS project gets a private GitLab repository, created automatically with the
+project. Members follow PLMS roles — nobody manages GitLab permissions by hand.
+
+Layout: `plms/<organization>/<classroom>-<6 hex>/<project>-<6 hex>`
+(projects without a classroom go in `plms/<organization>/no-classroom/`).
+
+| Who in PLMS | GitLab access on the project's repo |
+|---|---|
+| Classroom faculty, faculty project owner | Maintainer |
+| Student | Developer (push) |
+| Student with `read` access, or any student when the repo is frozen | Reporter (read only) |
+| Student with `none` access | not a member |
+| Mentor | Reporter |
+| Organization admin (same organization) | Reporter, on every repo of the organization |
+| PLMS super admin | Reporter, on every repo |
+
+A person with several roles gets the highest level. Deactivated PLMS accounts lose
+all memberships and their GitLab account is blocked; deleting a project removes
+everyone from its (archived) repository. No person is a GitLab instance admin; only
+`root` (break-glass) and the `plms-bot` service account are, and PLMS never links a
+PLMS login to either.
+
+**Setup (once per GitLab):**
+
+1. Create the service account, its token and the `plms` group. The script prints the
+   token once:
+   ```bash
+   docker compose cp deploy/gitlab-bootstrap.rb gitlab:/tmp/plms-bootstrap.rb
+   docker compose exec gitlab gitlab-rails runner /tmp/plms-bootstrap.rb
+   ```
+2. Put the printed values in `.env` (locally and on the server):
+   ```env
+   GITLAB_URL=http://gitlab
+   GITLAB_SYNC_TOKEN=<token printed by the script>
+   GITLAB_GROUP_ID=<group id printed by the script>
+   ```
+   (`GITLAB_GROUP_ID` is informational: repositories are placed by looking up the
+   `plms` group by path.)
+3. Restart the backend (migrations run automatically on start; `migrate` below is a
+   harmless check), then create repositories for existing projects (and accounts for
+   existing people) with the first reconcile:
+   ```bash
+   docker compose up -d backend          # backend-dev locally
+   docker compose exec backend python manage.py migrate
+   docker compose exec backend python manage.py gitlab_sync
+   ```
+   It prints `gitlab_sync: repos created=N failed=0 synced=M, users blocked=K`.
+   Running it again is safe (`created=0`).
+4. On the server, keep it reconciled — it retries failed repositories and blocks
+   leavers (`crontab -e`):
+   ```cron
+   */15 * * * * cd $HOME/PLMS && /usr/bin/env PATH=/usr/local/bin:/usr/bin:/bin docker compose exec -T backend python manage.py gitlab_sync >> $HOME/plms-gitlab-sync.log 2>&1
+   ```
+   (adjust the path to your checkout; cron's PATH usually does not include docker —
+   if `docker` lives elsewhere, run `which docker` and use that directory or the full
+   path). Output goes to `~/plms-gitlab-sync.log`.
+
+Changes in PLMS (adding or removing a member, `read`/`none`, freezing, a mentor, a
+role, organization or active-state change, deleting a project) reach GitLab within
+seconds; the 15-minute `gitlab_sync` is the safety net. If GitLab is down or the token
+is empty, PLMS keeps working and the cron run repairs it later. The one exception:
+deleting a PLMS user who has a GitLab account answers "GitLab unavailable, try again"
+while GitLab is down, because their GitLab account must be blocked first.
+
+**GitLab accounts.** A person gets a GitLab account (signing in through PLMS) once their
+PLMS email is verified — invited and admin-created accounts are, self-registered ones
+after the verification link. If GitLab already has an account with the same email,
+PLMS links it only when it is an ordinary user not linked to another PLMS person;
+it never links an admin, a bot or a service account such as `root` or `plms-bot`.
+Such a person shows GitLab status `conflict` (`gitlab_last_error` says why); rename or
+remove the clashing GitLab account by hand, then run `gitlab_sync`. Email domains
+`.invalid`, `.local`, `.localhost` and `.test` cannot be used for PLMS accounts.
+
+**Older installs:** if this GitLab was set up with the old `scripts/gitlab_bootstrap.sh`,
+it has a `plms-service` admin account that is no longer used. Block it (or delete it)
+as root: Admin → Users → `plms-service` → Block.
+
+**Token renewal (every year, before it expires):** rerun the bootstrap script (step 1),
+put the new `GITLAB_SYNC_TOKEN` in `.env`, then `docker compose up -d backend`.
+
+If a project is moved to another classroom, its repository stays in the group it was
+created in (access still follows the project's current people).

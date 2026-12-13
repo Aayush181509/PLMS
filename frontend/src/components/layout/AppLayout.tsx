@@ -3,7 +3,8 @@ import { Navigate, Outlet, NavLink, useLocation } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuthStore } from '../../store/authStore';
 import { api } from '../../lib/api';
-import { LayoutDashboard, FolderKanban, KanbanSquare, Users, Copy, BarChart3, LogOut, Layers, Moon, Sun, Bell, Building2, CheckCircle2, AlertCircle, Target, Shield, Key, Menu, X, Settings as SettingsIcon } from 'lucide-react';
+import { gitlabPublicUrl } from '../../lib/gitlab';
+import { LayoutDashboard, FolderKanban, KanbanSquare, Users, Copy, BarChart3, LogOut, Layers, Moon, Sun, Bell, Building2, CheckCircle2, AlertCircle, Target, Shield, Key, Menu, X, Settings as SettingsIcon, GitBranch, ExternalLink } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 
@@ -155,6 +156,19 @@ export function AppLayout() {
             </NavLink>
           );
         })}
+        {gitlabPublicUrl && (
+          <a
+            href={gitlabPublicUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => setSidebarOpen(false)}
+            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-lg text-sm font-medium transition-colors text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
+            <GitBranch className="w-5 h-5" />
+            <span className="flex-1">Open GitLab</span>
+            <ExternalLink className="w-3.5 h-3.5 opacity-60" />
+          </a>
+        )}
       </nav>
       
       <div className="p-4 border-t border-slate-200 dark:border-slate-800">

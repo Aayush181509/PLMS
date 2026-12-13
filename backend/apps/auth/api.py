@@ -18,9 +18,9 @@ from apps.auth.audit import log_security_event
 from apps.auth.auth import BearerAuth
 from apps.auth.email import send_invite_email
 from apps.auth.models import Credential, Identity, RefreshToken, Session
-from apps.core.gitlab_users import block_gitlab_user_on_deletion, sync_gitlab_user_on_identity_change
-from apps.auth.gitlab_sync import sync_identity
+from apps.core.gitlab_users import block_gitlab_user, ensure_gitlab_user, is_reserved_email
 from apps.core.models import Organization
+from apps.core.signals import schedule_identity_resync
 from apps.auth.permissions import get_effective_permissions
 from apps.auth.ratelimit import dual_ratelimit, ratelimit
 from apps.auth.roles import require_role
@@ -177,6 +177,8 @@ def register(request, payload: RegisterIn):
     restricted_roles = {"admin", "organization"}
     if payload.role in restricted_roles:
         raise HttpError(403, "Self-registration is not allowed for this role. Use the invite flow.")
+    if is_reserved_email(payload.email):
+        raise HttpError(422, "This email domain cannot be used.")
 
     if Identity.objects.filter(email__iexact=payload.email).exists():
         raise HttpError(409, "An account with this email already exists.")
@@ -200,7 +202,7 @@ def register(request, payload: RegisterIn):
         tokens = _issue_tokens(identity, session)
 
     # Sync GitLab user (non-blocking)
-    sync_identity(identity)
+    ensure_gitlab_user(identity)
 
     resp = JsonResponse({"accessToken": tokens["accessToken"], "expiresIn": tokens["expiresIn"]})
     _set_refresh_cookie(resp, tokens["refreshToken"])
@@ -564,6 +566,8 @@ def _invite_identity(identity, payload: InviteIn):
     validation errors / conflicts, which callers translate into a failed row.
     """
     _validate_invite_role(identity, payload.role)
+    if is_reserved_email(payload.email):
+        raise HttpError(422, "This email domain cannot be used.")
 
     if Identity.objects.filter(email__iexact=payload.email).exists():
         raise HttpError(409, "An account with this email already exists.")
@@ -592,6 +596,7 @@ def _invite_identity(identity, payload: InviteIn):
                 role=payload.role,
                 org_id=org_id,
                 is_active=True,
+                email_verified=True,  # admin-created accounts are trusted (needed for GitLab SSO)
             )
             Credential.objects.create(
                 identity=created,
@@ -600,7 +605,7 @@ def _invite_identity(identity, payload: InviteIn):
             )
 
         # Sync GitLab user (non-blocking)
-        sync_identity(created)
+        ensure_gitlab_user(created)
 
         return {"id": str(created.id), "email": created.email}, False
 
@@ -735,8 +740,8 @@ def set_password(request, payload: SetPasswordIn):
 
     log_security_event("password_set_via_invite", identity=identity, ip_address=_client_ip(request))
 
-    # Sync GitLab user (non-blocking)
-    sync_gitlab_user_on_identity_change(identity)
+    # Activation: create/link the GitLab account (non-blocking)
+    ensure_gitlab_user(identity)
 
     return {"message": "Password set successfully. You can now log in."}
 
@@ -787,8 +792,8 @@ def accept_invite(request, payload: InviteAcceptIn):
         raw_idp = _issue_idp_session(identity, session, request)
         _set_idp_cookie(resp, raw_idp)
 
-    # Sync GitLab user (non-blocking)
-    sync_gitlab_user_on_identity_change(identity)
+    # Activation: create/link the GitLab account (non-blocking)
+    ensure_gitlab_user(identity)
 
     return resp
 
@@ -956,6 +961,7 @@ def update_user(request, user_id: str, payload: dict = Body(...)):
         raise HttpError(404, "User not found.")
     if identity.role == "organization" and i.org_id != identity.org_id:
         raise HttpError(403, "Access denied.")
+    old_role, old_org_id, old_active = i.role, i.org_id, i.is_active
     if "role" in payload and payload["role"] != i.role:
         # Same guard as the invite endpoints: valid role only, and organization
         # admins can never grant (or strip) admin/organization roles.
@@ -987,13 +993,19 @@ def update_user(request, user_id: str, payload: dict = Body(...)):
         if _revoke_idp_sessions_for_identity is not None:
             _revoke_idp_sessions_for_identity(i)
         # Also sync GitLab user for group membership changes
-        sync_gitlab_user_on_identity_change(i)
+        if i.gitlab_user_id:
+            ensure_gitlab_user(i)
 
     # Sync GitLab user if isActive changed (non-blocking)
     if "isActive" in payload:
         if _revoke_idp_sessions_for_identity is not None:
             _revoke_idp_sessions_for_identity(i)
-        sync_gitlab_user_on_identity_change(i)
+        if i.gitlab_user_id:
+            ensure_gitlab_user(i)
+
+    # Repository memberships follow role, organization and active state.
+    if (i.role, i.org_id, i.is_active) != (old_role, old_org_id, old_active):
+        schedule_identity_resync(i, old_role, old_org_id)
 
     return _user_dict(i)
 
@@ -1010,8 +1022,10 @@ def delete_user(request, user_id: str):
     if i.role == "admin":
         raise HttpError(403, "Cannot delete admin users.")
 
-    # Block GitLab user before deletion (non-blocking)
-    block_gitlab_user_on_deletion(i)
+    # Block the GitLab account first: once the identity is gone, nothing would
+    # ever block it, so refuse to delete while GitLab cannot be reached.
+    if not block_gitlab_user(i):
+        raise HttpError(503, "GitLab unavailable, try again.")
 
     i.delete()
     return {"ok": True}
@@ -1127,6 +1141,9 @@ def verify_email(request, token: str):
     identity.email_verification_token = None
     identity.email_verification_expires_at = None
     identity.save(update_fields=["email_verified", "email_verification_token", "email_verification_expires_at", "updated_at"])
+
+    # A verified email is what makes the identity eligible for a GitLab account.
+    ensure_gitlab_user(identity)
 
     return {"message": "Email verified successfully."}
 

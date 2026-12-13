@@ -42,10 +42,10 @@ from apps.auth.email import send_invite_email
 from apps.auth.models import Identity
 from apps.auth.permissions import get_effective_permissions, Permission
 from apps.auth.ratelimit import ratelimit
-from apps.auth.gitlab_sync import sync_identity
+from apps.core.gitlab_users import block_gitlab_user, ensure_gitlab_user, is_reserved_email
 from apps.core import models
-from apps.core.repo_service import provision, sync_members
-from apps.core.signals import _recalculate_milestone
+from apps.core.repo_service import archive_repo, provision
+from apps.core.signals import _recalculate_milestone, schedule_identity_resync
 
 
 # ╔═══════════════════════════════════════════════════════════════════════════╗
@@ -1368,14 +1368,8 @@ def delete_project(request, project_id: str):
     if identity.role not in ("admin", "organization"):
         raise HttpError(403, "Access denied.")
     p = _get_accessible_project(identity, project_id)
-    # Archive GitLab repo instead of deleting
-    if p.gitlab_project_id:
-        try:
-            from apps.core.gitlab_client import get_client
-            client = get_client()
-            client.archive(p.gitlab_project_id)
-        except Exception:
-            logger.exception("Failed to archive GitLab repo for project %s", project_id)
+    # Keep the repository (archived) but take everyone's access away.
+    archive_repo(p)
     p.delete()
     return {"ok": True}
 
@@ -1403,7 +1397,6 @@ def add_project_member(request, project_id: str, payload: ProjectMemberIn):
     )
     if not created:
         raise HttpError(409, "Member already assigned.")
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1417,7 +1410,6 @@ def remove_project_member(request, project_id: str, member_id: str):
     deleted, _ = models.ProjectMember.objects.filter(project=p, member_id=member_id).delete()
     if not deleted:
         raise HttpError(404, "Member not found in this project.")
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1443,7 +1435,6 @@ def add_project_mentor(request, project_id: str, payload: ProjectMentorIn):
     )
     if not created:
         raise HttpError(409, "Mentor already assigned.")
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1457,7 +1448,6 @@ def remove_project_mentor(request, project_id: str, mentor_id: str):
     deleted, _ = models.ProjectMentor.objects.filter(project=p, mentor_id=mentor_id).delete()
     if not deleted:
         raise HttpError(404, "Mentor not found in this project.")
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1672,7 +1662,6 @@ def set_repo_access(request, project_id: str, member_id: str, payload: RepoAcces
             "access": payload.access,
         },
     )
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1694,7 +1683,6 @@ def freeze_repo(request, project_id: str):
             "repo_frozen": p.repo_frozen,
         },
     )
-    sync_members(p)
     return _serialize_project(p)
 
 
@@ -1744,12 +1732,15 @@ def gitlab_status(request):
 def gitlab_create_token(request):
     """Create a Git push token for the authenticated user. Returns token ONCE."""
     from apps.auth.audit import log_security_event
-    from apps.core.gitlab_users import create_gitlab_push_token
+    from apps.core.gitlab_users import linked_account_problem, create_gitlab_push_token
 
     identity = _require_identity(request)
 
     if not identity.gitlab_user_id:
         raise HttpError(400, "No GitLab account linked. Contact your administrator.")
+    problem = linked_account_problem(identity)
+    if problem:
+        raise HttpError(*problem)
 
     token = create_gitlab_push_token(identity)
     if not token:
@@ -1769,12 +1760,15 @@ def gitlab_create_token(request):
 def gitlab_set_password(request):
     """Set a new random GitLab web password for the authenticated user. Returns password ONCE."""
     from apps.auth.audit import log_security_event
-    from apps.core.gitlab_users import set_gitlab_web_password
+    from apps.core.gitlab_users import linked_account_problem, set_gitlab_web_password
 
     identity = _require_identity(request)
 
     if not identity.gitlab_user_id:
         raise HttpError(400, "No GitLab account linked. Contact your administrator.")
+    problem = linked_account_problem(identity)
+    if problem:
+        raise HttpError(*problem)
 
     password = set_gitlab_web_password(identity)
     if not password:
@@ -1878,7 +1872,6 @@ def gitlab_open(request, repo: str):
             raise HttpError(403, "You do not have access to this project.")
     
     # Ensure GitLab user exists (lazy provision)
-    from apps.core.gitlab_users import ensure_gitlab_user
     gitlab_user = ensure_gitlab_user(identity)
     
     if not gitlab_user:
@@ -1981,7 +1974,17 @@ def set_organization_verify(request, org_slug: str, payload: OrganizationVerifyI
     # Keep the linked org account's active status in sync so UIs driven by
     # /auth/users (Organizations page, Add Users org dropdown) reflect an
     # approve/revoke immediately after the next fetch.
-    Identity.objects.filter(org_id=o.slug, role="organization").update(is_active=payload.verified)
+    # Each account is saved on its own so its GitLab account is blocked or
+    # unblocked and the org's repositories drop or regain it.
+    for org_admin in Identity.objects.filter(org_id=o.slug, role="organization").exclude(is_active=payload.verified):
+        org_admin.is_active = payload.verified
+        org_admin.save(update_fields=["is_active", "updated_at"])
+        if payload.verified:
+            if org_admin.gitlab_user_id:
+                ensure_gitlab_user(org_admin)
+        else:
+            block_gitlab_user(org_admin)
+        schedule_identity_resync(org_admin, org_admin.role, org_admin.org_id)
     return {
         "id": str(o.id), "name": o.name, "slug": o.slug,
         "is_verified": o.is_verified, "is_revoked": o.is_revoked,
@@ -2011,6 +2014,13 @@ def delete_organization(request, org_id: str):
         o = models.Organization.objects.filter(slug=org_id).first()
     if o is None:
         raise HttpError(404, "Organization not found.")
+    # Block every member's GitLab account first: once the identities are gone,
+    # nothing would ever block them, so refuse while GitLab cannot be reached.
+    for member in Identity.objects.filter(org_id=o.slug).exclude(gitlab_user_id=None):
+        if not block_gitlab_user(member):
+            raise HttpError(503, "GitLab unavailable, try again.")
+    for project in models.Project.objects.filter(org=o).exclude(gitlab_project_id=None):
+        archive_repo(project)
     try:
         with transaction.atomic():
             o.delete()
@@ -2042,6 +2052,8 @@ def create_organization(request, payload: OrganizationCreateIn):
         validate_email(payload.email)
     except ValidationError:
         raise HttpError(422, "Invalid email format.")
+    if is_reserved_email(payload.email):
+        raise HttpError(422, "This email domain cannot be used.")
 
     if models.Organization.objects.filter(slug__iexact=payload.slug).exists():
         raise HttpError(409, "An organization with this slug already exists.")
@@ -2075,7 +2087,7 @@ def create_organization(request, payload: OrganizationCreateIn):
         raise HttpError(422, str(e))
 
     # Sync GitLab user (non-blocking) - will create user but they remain blocked until activated
-    sync_identity(auth_identity)
+    ensure_gitlab_user(auth_identity)
 
     invite_link = f"{settings.FRONTEND_URL}/set-password?token={token}"
     email_sent = send_invite_email(
@@ -2665,6 +2677,36 @@ def list_meetings(request, project_id: str):
     _require_permission(identity, Permission.MEETINGS_VIEW)
     project = _get_accessible_project(identity, project_id)
     qs = models.Meeting.objects.filter(project=project)
+    return [_serialize_meeting(m) for m in qs]
+
+
+@router.get("/meetings/by-classroom/{classroom_id}", auth=BearerAuth())
+def list_meetings_by_classroom(request, classroom_id: str):
+    identity = _require_identity(request)
+    _require_permission(identity, Permission.MEETINGS_VIEW)
+    classroom = _get_or_404(models.Classroom, classroom_id, "Classroom")
+    if not _filter_classrooms(models.Classroom.objects.filter(id=classroom.id), identity).exists():
+        raise HttpError(404, "Classroom not found.")
+    visible_projects = _filter_projects(
+        models.Project.objects.filter(classroom_id=classroom_id), identity
+    )
+    qs = models.Meeting.objects.filter(project__in=visible_projects).select_related("project").order_by("-date")
+    return [_serialize_meeting(m) for m in qs]
+
+
+@router.get("/meetings/by-org/{org_slug}", auth=BearerAuth())
+def list_meetings_by_org(request, org_slug: str):
+    identity = _require_identity(request)
+    _require_permission(identity, Permission.MEETINGS_VIEW)
+    org = models.Organization.objects.filter(slug=org_slug).first()
+    if not org:
+        raise HttpError(404, "Organization not found.")
+    if identity.role != "admin":
+        own_org = _resolve_org(identity)
+        if own_org is None or own_org.id != org.id:
+            raise HttpError(404, "Organization not found.")
+    visible_projects = _filter_projects(models.Project.objects.filter(org=org), identity)
+    qs = models.Meeting.objects.filter(project__in=visible_projects).select_related("project").order_by("-date")
     return [_serialize_meeting(m) for m in qs]
 
 

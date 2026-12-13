@@ -1,10 +1,12 @@
+import base64
+import binascii
 import hashlib
 import json
 from typing import Optional
 import secrets
 import uuid
 from datetime import timedelta
-from urllib.parse import parse_qs, urlencode
+from urllib.parse import parse_qs, unquote, urlencode
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -523,6 +525,7 @@ class AuthorizationView(View):
             html = render_to_string(
                 "oidc/auto_consent.html",
                 {"action_url": request.path, "client": client, "scope": scope},
+                request=request,
             )
             return HttpResponse(html)
 
@@ -531,6 +534,7 @@ class AuthorizationView(View):
         html = render_to_string(
             "oidc/consent.html",
             {"client": client, "scope": scope, "action_url": request.path},
+            request=request,
         )
         return HttpResponse(html)
 
@@ -545,6 +549,7 @@ class AuthorizationView(View):
                 "action_url": request.path,
                 "error": error,
             },
+            request=request,
         )
         return HttpResponse(html)
 
@@ -590,6 +595,22 @@ class AuthorizationView(View):
 class TokenView(View):
     """OAuth 2.0 Token Endpoint"""
 
+    @staticmethod
+    def _client_credentials(request):
+        """client_secret_basic (Authorization header) or client_secret_post (body)."""
+        auth = request.META.get("HTTP_AUTHORIZATION", "")
+        if auth.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(auth[6:].strip()).decode("utf-8")
+            except (binascii.Error, UnicodeDecodeError):
+                return None, None
+            client_id, sep, secret = decoded.partition(":")
+            if not sep:
+                return None, None
+            # RFC 6749 section 2.3.1: both parts are form-urlencoded before encoding
+            return unquote(client_id), unquote(secret)
+        return request.POST.get("client_id"), request.POST.get("client_secret")
+
     def post(self, request):
         grant_type = request.POST.get("grant_type")
 
@@ -605,8 +626,7 @@ class TokenView(View):
 
     def _handle_authorization_code(self, request):
         # Client authentication
-        client_id = request.POST.get("client_id")
-        client_secret = request.POST.get("client_secret")
+        client_id, client_secret = self._client_credentials(request)
         code = request.POST.get("code")
         redirect_uri = request.POST.get("redirect_uri")
         code_verifier = request.POST.get("code_verifier", "")
@@ -676,8 +696,7 @@ class TokenView(View):
         return self._generate_tokens(client, auth_code.user, auth_code.scope, auth_code.nonce)
 
     def _handle_refresh_token(self, request):
-        client_id = request.POST.get("client_id")
-        client_secret = request.POST.get("client_secret")
+        client_id, client_secret = self._client_credentials(request)
         refresh_token = request.POST.get("refresh_token")
 
         if not all([client_id, client_secret, refresh_token]):
@@ -868,6 +887,16 @@ class LogoutView(View):
         post_logout_redirect_uri = request.POST.get("post_logout_redirect_uri") or request.GET.get("post_logout_redirect_uri")
         state = request.POST.get("state") or request.GET.get("state")
 
+        # Only redirect to addresses registered by an active client (no open redirect).
+        if post_logout_redirect_uri:
+            allowed = {
+                uri
+                for uris in OIDCClient.objects.filter(is_active=True).values_list("post_logout_redirect_uris", flat=True)
+                for uri in (uris or [])
+            }
+            if post_logout_redirect_uri not in allowed:
+                post_logout_redirect_uri = None
+
         # Revoke IdP sessions for current user if present
         raw = request.COOKIES.get(_idp_cookie_name())
         if raw:
@@ -891,7 +920,7 @@ class LogoutView(View):
             resp = HttpResponseRedirect(f"{post_logout_redirect_uri}?{urlencode(params)}")
         else:
             from django.template.loader import render_to_string
-            html = render_to_string("oidc/logout.html")
+            html = render_to_string("oidc/logout.html", request=request)
             resp = HttpResponse(html)
         resp = _clear_idp_cookie(resp)
         return _frame_headers(resp)

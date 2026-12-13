@@ -1065,7 +1065,7 @@ export function ProjectWorkspace({ project, orgId, isOrg, isAdmin, onBack }: Pro
                     <p className="text-xs text-slate-500 mt-1">Re-attempt repository creation (only if failed)</p>
                   </button>
                   <a
-                    href={`${import.meta.env.VITE_API_URL || ''}/api/core/gitlab/open?repo=${project.id}`}
+                    href={project.repo_url || '#'}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="p-4 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 text-left hover:border-primary transition-colors flex items-center justify-center"

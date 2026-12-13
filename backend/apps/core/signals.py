@@ -13,10 +13,11 @@ change or when repo_frozen/repo_access changes.
 
 import logging
 
+from django.db import transaction
 from django.db.models.signals import post_delete, post_save, pre_save
 from django.dispatch import receiver
 
-from .models import Task, Milestone, Project, MilestoneSummary, ProjectMember, ProjectMentor
+from .models import Classroom, Task, Milestone, Project, MilestoneSummary, ProjectMember, ProjectMentor
 
 logger = logging.getLogger(__name__)
 
@@ -67,15 +68,66 @@ def _cascade_from_task(task: Task) -> None:
     _recalculate_project_progress(task.project)
 
 
-def _sync_gitlab_members(project: Project) -> None:
-    """Sync GitLab project memberships with PLMS project members/mentors."""
-    if not project.gitlab_project_id:
-        return
+def _run_scheduled_sync(project_id) -> None:
+    project = Project.objects.select_related("org", "classroom", "owner").filter(pk=project_id).first()
+    if project is None or not project.gitlab_project_id:
+        return  # deleted in the same transaction, or no repository yet
     try:
         from apps.core.repo_service import sync_members
         sync_members(project)
     except Exception:
-        logger.exception("Failed to sync GitLab members for project %s", project.id)
+        logger.exception("Failed to sync GitLab members for project %s", project_id)
+
+
+class _PendingGitLabSync:
+    """on_commit callback for one project; `done` once it has run."""
+
+    def __init__(self, project_id):
+        self.project_id = project_id
+        self.done = False
+
+    def __call__(self):
+        self.done = True
+        _run_scheduled_sync(self.project_id)
+
+
+def schedule_gitlab_sync(project_id) -> None:
+    """Sync the project's repository members once the current transaction commits.
+
+    Any number of changes to one project inside a transaction produce a single
+    sync. A rolled-back transaction drops its pending syncs (Django discards
+    the on_commit callbacks). Outside a transaction it runs immediately.
+    """
+    if project_id is None:
+        return
+    connection = transaction.get_connection()
+    if connection.in_atomic_block:
+        for _sids, func, *_rest in connection.run_on_commit:
+            if isinstance(func, _PendingGitLabSync) and func.project_id == project_id and not func.done:
+                return
+    transaction.on_commit(_PendingGitLabSync(project_id))
+
+
+def schedule_identity_resync(identity, old_role: str, old_org_id) -> None:
+    """After a role, organization or active-state change, resync every repository
+    whose members could depend on this person (after commit, once per project)."""
+    from django.db.models import Q
+
+    roles = {old_role, identity.role}
+    projects = Project.objects.exclude(gitlab_project_id=None)
+    if "admin" not in roles:  # super admins are on every repository
+        related = (Q(memberships__member=identity) | Q(mentor_assignments__mentor=identity)
+                   | Q(owner=identity) | Q(classroom__faculty=identity))
+        if "organization" in roles:  # org admins are on every repository of their org
+            related |= Q(org__slug__in=[o for o in (old_org_id, identity.org_id) if o])
+        projects = projects.filter(related)
+    for project_id in projects.values_list("pk", flat=True).distinct():
+        schedule_gitlab_sync(project_id)
+
+
+def _sync_gitlab_members(project: Project) -> None:
+    if project.gitlab_project_id:
+        schedule_gitlab_sync(project.pk)
 
 
 # ---------------------------------------------------------------------------
@@ -107,42 +159,57 @@ def milestone_summary_post_delete(sender, instance, **kwargs):
 @receiver(post_save, sender=ProjectMember)
 def project_member_post_save(sender, instance, **kwargs):
     """Sync GitLab membership when a project member is added/updated."""
-    _sync_gitlab_members(instance.project)
+    schedule_gitlab_sync(instance.project_id)
 
 
 @receiver(post_delete, sender=ProjectMember)
 def project_member_post_delete(sender, instance, **kwargs):
     """Sync GitLab membership when a project member is removed."""
-    _sync_gitlab_members(instance.project)
+    schedule_gitlab_sync(instance.project_id)
 
 
 @receiver(post_save, sender=ProjectMentor)
 def project_mentor_post_save(sender, instance, **kwargs):
     """Sync GitLab membership when a project mentor is added/updated."""
-    _sync_gitlab_members(instance.project)
+    schedule_gitlab_sync(instance.project_id)
 
 
 @receiver(post_delete, sender=ProjectMentor)
 def project_mentor_post_delete(sender, instance, **kwargs):
     """Sync GitLab membership when a project mentor is removed."""
-    _sync_gitlab_members(instance.project)
+    schedule_gitlab_sync(instance.project_id)
 
 
 @receiver(pre_save, sender=Project)
 def project_pre_save(sender, instance, **kwargs):
-    """Track repo_frozen changes to sync GitLab memberships."""
-    if instance.pk:
-        try:
-            old = Project.objects.get(pk=instance.pk)
-            instance._repo_frozen_changed = old.repo_frozen != instance.repo_frozen
-        except Project.DoesNotExist:
-            instance._repo_frozen_changed = False
-    else:
-        instance._repo_frozen_changed = False
+    """Track repo_frozen / classroom / owner changes to sync GitLab memberships."""
+    instance._repo_frozen_changed = False
+    if not instance._state.adding:
+        old = Project.objects.filter(pk=instance.pk).values(
+            "repo_frozen", "classroom_id", "owner_id").first()
+        if old:
+            instance._repo_frozen_changed = (
+                old["repo_frozen"] != instance.repo_frozen
+                or old["classroom_id"] != instance.classroom_id
+                or old["owner_id"] != instance.owner_id
+            )
 
 
 @receiver(post_save, sender=Project)
 def project_post_save(sender, instance, **kwargs):
-    """Sync GitLab membership when repo_frozen changes."""
+    """Sync GitLab membership when repo_frozen, classroom or owner changes."""
     if getattr(instance, "_repo_frozen_changed", False):
         _sync_gitlab_members(instance)
+
+
+@receiver(pre_save, sender=Classroom)
+def classroom_pre_save(sender, instance, **kwargs):
+    old = Classroom.objects.filter(pk=instance.pk).values_list("faculty_id", flat=True).first() if instance.pk else None
+    instance._faculty_changed = not instance._state.adding and old != instance.faculty_id
+
+
+@receiver(post_save, sender=Classroom)
+def classroom_post_save(sender, instance, **kwargs):
+    if getattr(instance, "_faculty_changed", False):
+        for project_id in instance.projects.exclude(gitlab_project_id=None).values_list("pk", flat=True):
+            schedule_gitlab_sync(project_id)

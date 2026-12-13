@@ -65,7 +65,7 @@ ROOT_URLCONF = "config.urls"
 TEMPLATES = [
     {
         "BACKEND": "django.template.backends.django.DjangoTemplates",
-        "DIRS": [],
+        "DIRS": [BASE_DIR / "templates"],
         "APP_DIRS": True,
         "OPTIONS": {
             "context_processors": [
@@ -160,12 +160,22 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:5173")
 # ---------------------------------------------------------------------------
 
 GITLAB_URL = os.environ.get("GITLAB_URL", "http://plms-gitlab")
-GITLAB_PUBLIC_URL = os.environ.get("GITLAB_PUBLIC_URL", "http://gitlab.localtest.me:8929")
-# Dedicated service account token (scope `api` only, no `sudo`), 90-day max expiry.
-# REQUIRED: Must be set in production. Used for all GitLab API calls (user sync, repo provisioning, etc.)
+GITLAB_PUBLIC_URL = (
+    os.environ.get("GITLAB_PUBLIC_URL")
+    or os.environ.get("GITLAB_EXTERNAL_URL")
+    or "http://localhost:8929"
+)
+# plms-bot token (scope `api`, 364-day expiry), printed by deploy/gitlab-bootstrap.rb.
+# Empty = GitLab integration off (PLMS keeps working without repos or account sync).
 GITLAB_SYNC_TOKEN = os.environ.get("GITLAB_SYNC_TOKEN", "")
 GITLAB_GROUP_ID = os.environ.get("GITLAB_GROUP_ID", "")
-GITLAB_SYNC_ENABLED = os.environ.get("GITLAB_SYNC_ENABLED", "True") == "True"
+
+if "test" in sys.argv:
+    # The dev container carries the live token in its environment; tests must
+    # never see it. They use FakeGitLabClient, and outgoing HTTP is refused.
+    GITLAB_SYNC_TOKEN = ""
+    GITLAB_URL = "http://gitlab.invalid"
+    TEST_RUNNER = "config.test_runner.NoNetworkTestRunner"
 
 # ---------------------------------------------------------------------------
 # Invite token expiry (hours)
